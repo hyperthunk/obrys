@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# OB-KDR-002: Repository layout and toolchain
+
+**Status:** Accepted, 2026-12-03
+**Date:** 2026-12-03
+**Related:** [OB-KDR-001](OB-KDR-001-licences.md)
+
+## Decision
+
+1. **The roots.** `ontology/` holds the applied ontology. `src/` holds the application's projects and `tests/` one test project for each. `docs/architecture/decisions/` holds decision records and `docs/developer/` the plans, sketches, status records, Validation Packs and registers. `LICENSES/` holds licence texts. A new root, or a new kind of directory, needs an accepted record.
+2. **The projects.** `Obrys.Domain` holds the model and the checks and depends on no web or storage library. `Obrys.Store` holds aggregates over a graph held in memory and a system of record. `Obrys.Publication` writes documents for a word processor. `Obrys.Web` is the host and serves pages rendered on the server.
+3. **Languages.** F# for the domain, the store and the web host. C# where a library is easier to use from it, which is expected of `Obrys.Publication`. The boundary between the two is a project boundary.
+4. **The runtime is .NET 10**, pinned in `global.json`. Package versions are stated centrally and restored from lock files. The `dotnet` command is the entry point for build and test, and nothing else needs installing to build.
+5. **LATTICE is used at a pinned release.** `lattice.pin` names the tag. Its ontologies are fetched at that tag into a folder git ignores and resolved through its catalog with no network fetch at run time. No LATTICE file is copied into this repository.
+6. **Вивід holds the knowledge index and the work board**, bound by `vyvid.toml`, which also pins the commit of LATTICE whose registers and terms answer here.
+7. **The web host is ASP.NET Core.** The F# layer on it is not chosen by this record.
+8. **Decision records are `OB-KDR-nnn`**, and the first unit of work is `foundations`, with slices `OB-n`.
+
+## Consequences
+
+- The domain can later be compiled for another host, such as a browser, since it depends on no web or storage library.
+- A developer needs only the .NET SDK to build. Вивід is needed for the index and the board, and not to build or test.
+- A second language in one solution asks a contributor to read both, which the project boundary keeps contained.

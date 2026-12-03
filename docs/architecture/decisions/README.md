@@ -1,0 +1,10 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Decision records
+
+A decision that shapes the architecture, the model or the toolchain is recorded here as `OB-KDR-nnn`, numbered in order. A record is Proposed until the maintainer accepts it, and an accepted record is changed only by an addendum or a later record that supersedes it.
+
+| ID | Decision | Status |
+|---|---|---|
+| [OB-KDR-001](OB-KDR-001-licences.md) | Code under MPL-2.0, documents and the ontology under CC-BY-SA-4.0, contributions by sign-off | Accepted, 2026-12-03 |
+| [OB-KDR-002](OB-KDR-002-repository-layout-and-toolchain.md) | The repository's layout, F# and C# on .NET 10, LATTICE at a pinned release, and Вивід for the index and the board | Accepted, 2026-12-03 |

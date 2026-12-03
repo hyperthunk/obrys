@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# REUSE annotations for files that cannot carry an SPDX comment header.
+version = 1
+
+[[annotations]]
+path = ["CLAUDE.md", "global.json", "**/packages.lock.json", ".config/dotnet-tools.json"]
+precedence = "aggregate"
+SPDX-License-Identifier = "MPL-2.0"

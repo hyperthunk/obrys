@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MPL-2.0
+# Obrys as a project of Вивід. `vyd trust` records this file before `vyd context` prints the contract here.
+
+[project]
+name = "obrys"
+visibility = "public"
+docs = "code:docs"
+facets = []
+domains = ["lifecycle", "tools", "triple-stores", "rdf-modelling"]
+hook_clients = ["claude-code"]
+
+# LATTICE's decisions, standards and ontology terms answer here at this commit. `vyd reads pin lattice <ref>` moves it, and a person records `vyd reads review lattice` once they have read what it may bring.
+[project.reads.lattice]
+commit = "ffaa4fcb1ee2d79f2d4d036b86ff139823c4904a"
+
+[project.families]
+KDR = { pattern = 'OB-KDR-\d{3}', rule = "file", type = "decision", defined = "docs:architecture/decisions/*.md" }
+STD = { defined = "docs:developer/standards.md", type = "standard" }
+PRI = { defined = "docs:developer/principles.md", type = "principle" }
+TD = { removable = true, defined = "docs:developer/technical-debt.md", type = "debt" }
+PDD = { removable = true, defined = "docs:developer/pending-design-decisions.md", type = "pending-decision" }
+BL = { removable = true, defined = "docs:developer/backlog.md", type = "backlog" }
+# A question raised by a bold lead in a plan or a sketch, counted and never failed.
+OBQ = { removable = true, pattern = '[A-Z]{1,4}\d*[a-z]?-Q\d+', rule = "question", type = "question", defined = ["docs:developer/plans/*.md", "docs:developer/sketches/*.md"] }
+# A slice is defined by its row on its unit's board, copied into INDEX.md's Work table by `vyd work build`.
+SL = { pattern = '[A-Z]{2,5}-(?![QD]\d)\d+[a-z]?', defined = "docs:developer/INDEX.md", type = "slice", defined_only = true }
+
+[[project.extractors]]
+kind = "owl-terms"
+paths = ["code:ontology/**/*.ttl"]
+
+[project.work]
+status = "docs:developer/status"
+plans = "docs:developer/plans"
+sketches = "docs:developer/sketches"
+validation = "docs:developer/validation"
+reviews = "docs:developer/review"
+decisions = "docs:architecture/decisions"
+index = "docs:developer/INDEX.md"
+roadmap = "docs:developer/ROADMAP.md"
+levels = ["unit", "slice"]
+presence = ".local/agents"
+
+[project.work.markers]
+index_begin = "<!-- BEGIN GENERATED work-board. Written by `vyd work build` from the status records. Edit a status record, never this region. -->"
+roadmap_begin = "<!-- BEGIN GENERATED work-board-{name}. Written by `vyd work roadmap` from the status records on every branch. Edit a status record, never this region. -->"
+
+[project.work.commands]
+build = "vyd work build"
+roadmap = "vyd work roadmap"
+normalise = "vyd work normalise --apply"
+here = "vyd here"

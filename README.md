@@ -1,0 +1,28 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Obrys
+
+Obrys is a knowledge graph for enterprise architecture and technology. It holds assets, architectural elements, and the policies, standards and controls that govern them, and it evaluates the controls against the assets.
+
+It is built on [LATTICE](https://github.com/nebularis/lattice), whose layers below Instrument supply the model: identity, versions and evidence, governed vocabularies, quantities, parties, reusable wordings, and three-valued checks over a class of subjects. Obrys adds an applied ontology for the domain and an application on .NET.
+
+**Status.** Early. The repository holds its working agreement, its decisions and its plan. No code is released.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `ontology/` | the applied ontology, its shapes, schemes and examples |
+| `src/` | the application's projects, F# for the domain and the web host, C# where a library is easier from it |
+| `tests/` | one test project for each source project |
+| `docs/architecture/decisions/` | decision records, `OB-KDR-nnn` |
+| `docs/developer/` | plans, sketches, status records, Validation Packs and the registers |
+| `LICENSES/` | the text of each licence a file names |
+
+## Licences
+
+Code is under [MPL-2.0](LICENSES/MPL-2.0.txt). Documents and the ontology are under [CC-BY-SA-4.0](LICENSES/CC-BY-SA-4.0.txt). Each file says which in an SPDX header, or `REUSE.toml` says it for a file that cannot carry one. LATTICE's ontologies are fetched at a pinned release and keep their own licence.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions are signed off under the Developer Certificate of Origin, and AI-assisted contributions are disclosed as [GENAI_CONTRIBUTION.md](GENAI_CONTRIBUTION.md) asks.
