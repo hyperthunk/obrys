@@ -6,7 +6,7 @@ name = "obrys"
 visibility = "public"
 docs = "code:docs"
 facets = []
-domains = ["lifecycle", "tools", "triple-stores", "rdf-modelling"]
+domains = ["lifecycle", "tools", "python", "triple-stores", "rdf-modelling"]
 hook_clients = ["claude-code"]
 
 # LATTICE's decisions, standards and ontology terms answer here at this commit. `vyd reads pin lattice <ref>` moves it, and a person records `vyd reads review lattice` once they have read what it may bring.
