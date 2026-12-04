@@ -31,3 +31,14 @@ OB-KDR-002 put the web host in F# and left the F# layer on ASP.NET Core open. We
 - **Giraffe**, the longest established. Its view engine has not changed since 2021 and it had no build for .NET 10 when we looked.
 - **Falco.** Its markup is not encoded unless asked, and attributes are never encoded.
 - **Minimal APIs in F# with pages built by hand.** No third-party code, and we would write and keep the encoding ourselves.
+
+## Addendum, 2026-12-04: no null crosses the boundary
+
+Accepted by the maintainer, 2026-12-04. It narrows decision 2.
+
+1. **No public F# signature admits null.** A parameter and a result have a non-null type. Nullness checking is on in both languages with warnings as errors, so a C# caller that passes a value that may be null does not compile.
+2. **An absent value crosses as an F# option.** `Obrys.Application` defines the extension methods C# reads it with, once, for the web layer and publication alike. A nullable value type is converted with the functions F#'s core library already has.
+3. **A refusal crosses as a result type with a method that takes one function for each case.** No flag beside a field that may be null.
+4. **A test fails if a public signature of `Obrys.Domain`, `Obrys.Store` or `Obrys.Application` admits null.**
+
+Decision 2's words on unions stand for every other union. The option and the result type are the two that cross.
