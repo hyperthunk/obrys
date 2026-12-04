@@ -1,25 +1,36 @@
 // SPDX-License-Identifier: MPL-2.0
-namespace Obrys.Store.Tests
+module Obrys.Store.Tests.StoreTests
 
-open Microsoft.VisualStudio.TestTools.UnitTesting
+open Expecto
+open FsCheck
+open FsCheck.FSharp
 open Obrys.Domain
 open Obrys.Store
+open Obrys.Store.Tests.Generators
 
-[<TestClass>]
-type InMemoryAssetStoreTests() =
+let private names (store: InMemoryAssetStore) : string list = store.All() |> List.map Asset.name
 
-    let asset name =
-        match Asset.create name with
-        | Ok a -> a
-        | Error reason -> failwith reason
+[<Tests>]
+let tests =
+    testList
+        "InMemoryAssetStore"
+        [ testPropertyWithConfig propertyConfig "assets come back in the order they were added, duplicates kept"
+          <| Prop.forAll assetListArb (fun assets ->
+              let store = InMemoryAssetStore()
+              assets |> List.iter store.Add
 
-    [<TestMethod>]
-    member _.``Assets come back in the order they were added``() =
-        let store = InMemoryAssetStore()
-        store.Add(asset "First")
-        store.Add(asset "Second")
-        Assert.AreEqual<string list>([ "First"; "Second" ], store.All() |> List.map Asset.name)
+              (names store = List.map Asset.name assets)
+              |> Prop.label (if List.isEmpty assets then "none added" else "some added")
+              |> Prop.classify (List.length (List.distinct (List.map Asset.name assets)) < List.length assets) "with a duplicate")
 
-    [<TestMethod>]
-    member _.``A new store is empty``() =
-        Assert.IsTrue(List.isEmpty (InMemoryAssetStore().All()))
+          testPropertyWithConfig propertyConfig "reading does not change the store"
+          <| Prop.forAll assetListArb (fun assets ->
+              let store = InMemoryAssetStore()
+              assets |> List.iter store.Add
+              let first = names store
+              let second = names store
+              first = second)
+
+          // An example, documenting the empty case.
+          testCase "a new store is empty"
+          <| fun () -> Expect.isEmpty (InMemoryAssetStore().All()) "A new store held an asset." ]

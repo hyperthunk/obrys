@@ -3,12 +3,22 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <EnableExpectoTestingPlatformIntegration>true</EnableExpectoTestingPlatformIntegration>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="ApplicationTests.fs" />
+    <Compile Include="Generators.fs" />
+    <Compile Include="Repository.fs" />
+    <Compile Include="CatalogueTests.fs" />
+    <Compile Include="OptionExtensionsTests.fs" />
+    <Compile Include="NullabilityTests.fs" />
+    <Compile Include="PackageTests.fs" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="MSTest" />
+    <PackageReference Include="Expecto" />
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+    <PackageReference Include="YoloDev.Expecto.TestSdk" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Obrys.Application/Obrys.Application.fsproj" />

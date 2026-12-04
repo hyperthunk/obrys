@@ -14,6 +14,8 @@ app.Run();
 static AssetCatalogue SeedCatalogue()
 {
     var catalogue = AssetCatalogue.CreateInMemory();
-    catalogue.Register("Example payroll application");
+    catalogue.Register("Example payroll application").Match(
+        registered => registered,
+        reason => throw new InvalidOperationException(reason));
     return catalogue;
 }

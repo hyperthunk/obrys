@@ -6,10 +6,11 @@ type Asset = private { Name: string }
 
 module Asset =
 
-    let create (name: string | null) : Result<Asset, string> =
-        match name with
-        | null -> Error "An asset needs a name."
-        | text when System.String.IsNullOrWhiteSpace text -> Error "An asset needs a name."
-        | text -> Ok { Name = text.Trim() }
+    /// Makes an asset from a name, trimmed. A blank name is refused with a reason.
+    let create (name: string) : Result<Asset, string> =
+        if System.String.IsNullOrWhiteSpace name then
+            Error "An asset needs a name."
+        else
+            Ok { Name = name.Trim() }
 
     let name (asset: Asset) : string = asset.Name
