@@ -1,0 +1,17 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Obrys.Application/Obrys.Application.fsproj" />
+    <Project Path="src/Obrys.Domain/Obrys.Domain.fsproj" />
+    <Project Path="src/Obrys.Publication/Obrys.Publication.csproj" />
+    <Project Path="src/Obrys.Store/Obrys.Store.fsproj" />
+    <Project Path="src/Obrys.Web/Obrys.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Obrys.Application.Tests/Obrys.Application.Tests.fsproj" />
+    <Project Path="tests/Obrys.Domain.Tests/Obrys.Domain.Tests.fsproj" />
+    <Project Path="tests/Obrys.Publication.Tests/Obrys.Publication.Tests.csproj" />
+    <Project Path="tests/Obrys.Store.Tests/Obrys.Store.Tests.fsproj" />
+    <Project Path="tests/Obrys.Web.Tests/Obrys.Web.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,18 @@
+@* SPDX-License-Identifier: MPL-2.0 *@
+@page "/"
+@inject AssetCatalogue Catalogue
+
+<PageTitle>Assets</PageTitle>
+<h1>Assets</h1>
+<ul>
+    @foreach (var asset in assets)
+    {
+        <li>@asset.Name</li>
+    }
+</ul>
+
+@code {
+    private IReadOnlyList<AssetSummary> assets = [];
+
+    protected override async Task OnInitializedAsync() => assets = await Catalogue.ListAssets();
+}

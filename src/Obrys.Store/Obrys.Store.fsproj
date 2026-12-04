@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="AssetStore.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Obrys.Domain/Obrys.Domain.fsproj" />
+  </ItemGroup>
+</Project>

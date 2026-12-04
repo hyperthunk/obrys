@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "obrys.application": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )",
+          "Obrys.Domain": "[1.0.0, )",
+          "Obrys.Store": "[1.0.0, )"
+        }
+      },
+      "obrys.domain": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )"
+        }
+      },
+      "obrys.store": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )",
+          "Obrys.Domain": "[1.0.0, )"
+        }
+      },
+      "FSharp.Core": {
+        "type": "CentralTransitive",
+        "requested": "[10.1.404, )",
+        "resolved": "10.1.404",
+        "contentHash": "51Fz4i5uPGlR3GrtH30sQOYXfcn743BFEPwUd/Qyds0Z9ikxWFxm4eAORatio3aB/BMPzJUxPyHF0ZvKhyHZwQ=="
+      }
+    }
+  }
+}

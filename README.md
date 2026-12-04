@@ -6,14 +6,18 @@ Obrys is a knowledge graph for enterprise architecture and technology. It holds 
 
 It is built on [LATTICE](https://github.com/nebularis/lattice), whose layers below Instrument supply the model: identity, versions and evidence, governed vocabularies, quantities, parties, reusable wordings, and three-valued checks over a class of subjects. Obrys adds an applied ontology for the domain and an application on .NET.
 
-**Status.** Early. The repository holds its working agreement, its decisions and its plan. No code is released.
+**Status.** Early. The repository holds its working agreement, its decisions, its plan and the skeleton of its solution. No code is released.
+
+## Build and test
+
+The .NET SDK named in `global.json` is all a build needs. From the root, run `dotnet restore --locked-mode`, then `dotnet build` and `dotnet test`. Package versions are stated in `Directory.Packages.props` and restored from the `packages.lock.json` beside each project, so a change to a package is restored once without `--locked-mode` and the changed lock files are committed.
 
 ## Layout
 
 | Path | Holds |
 |---|---|
 | `ontology/` | the applied ontology, its shapes, schemes and examples |
-| `src/` | the application's projects, F# for the domain, the store and the application layer, C# for the web layer and publication (OB-KDR-003) |
+| `src/` | the application's projects, `Obrys.Domain`, `Obrys.Store` and `Obrys.Application` in F#, `Obrys.Web` and `Obrys.Publication` in C# (OB-KDR-003) |
 | `tests/` | one test project for each source project |
 | `docs/architecture/decisions/` | decision records, `OB-KDR-nnn` |
 | `docs/developer/` | plans, sketches, status records, Validation Packs and the registers |

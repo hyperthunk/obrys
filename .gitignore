@@ -59,3 +59,9 @@ nunit-*.xml
 ## Вивід presence and LATTICE fetched at the pin
 .local/
 .lattice/
+
+## .NET build output and local tooling
+*.user
+.vs/
+.idea/
+TestResults/

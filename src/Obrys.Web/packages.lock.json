@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.AspNetCore.App.Internal.Assets": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "cineG7aU2cpo+CC5rDORY4bFRya0mlaULDpzQ+ncfG0tMyZlWATyVAo2P29i0hH40EElK5O204pjT4XEYALb6g=="
+      },
+      "obrys.application": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )",
+          "Obrys.Domain": "[1.0.0, )",
+          "Obrys.Store": "[1.0.0, )"
+        }
+      },
+      "obrys.domain": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )"
+        }
+      },
+      "obrys.store": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )",
+          "Obrys.Domain": "[1.0.0, )"
+        }
+      },
+      "FSharp.Core": {
+        "type": "CentralTransitive",
+        "requested": "[10.1.404, )",
+        "resolved": "10.1.404",
+        "contentHash": "51Fz4i5uPGlR3GrtH30sQOYXfcn743BFEPwUd/Qyds0Z9ikxWFxm4eAORatio3aB/BMPzJUxPyHF0ZvKhyHZwQ=="
+      }
+    }
+  }
+}
