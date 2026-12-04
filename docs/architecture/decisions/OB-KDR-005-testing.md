@@ -2,7 +2,7 @@
 
 # OB-KDR-005: Tests are properties and models first, on Expecto and FsCheck, with MSTest for pages
 
-**Status:** Proposed
+**Status:** Accepted, 2026-12-04
 **Date:** 2026-12-04
 **Related:** [OB-KDR-002](OB-KDR-002-repository-layout-and-toolchain.md), [OB-KDR-003](OB-KDR-003-web-layer-and-language-boundary.md)
 

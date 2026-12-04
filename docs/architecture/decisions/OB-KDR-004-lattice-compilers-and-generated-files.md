@@ -2,7 +2,7 @@
 
 # OB-KDR-004: LATTICE's compilers run at design time from the pinned release, and their output is committed
 
-**Status:** Proposed
+**Status:** Accepted, 2026-12-04
 **Date:** 2026-12-04
 **Related:** [OB-KDR-002](OB-KDR-002-repository-layout-and-toolchain.md), whose decision 5 this record extends
 
