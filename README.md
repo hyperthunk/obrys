@@ -13,7 +13,7 @@ It is built on [LATTICE](https://github.com/nebularis/lattice), whose layers bel
 | Path | Holds |
 |---|---|
 | `ontology/` | the applied ontology, its shapes, schemes and examples |
-| `src/` | the application's projects, F# for the domain, the store and the application layer, C# for the web layer and publication (OB-KDR-003, proposed) |
+| `src/` | the application's projects, F# for the domain, the store and the application layer, C# for the web layer and publication (OB-KDR-003) |
 | `tests/` | one test project for each source project |
 | `docs/architecture/decisions/` | decision records, `OB-KDR-nnn` |
 | `docs/developer/` | plans, sketches, status records, Validation Packs and the registers |

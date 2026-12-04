@@ -2,7 +2,7 @@
 
 # OB-KDR-003: The web layer is C# on ASP.NET Core, behind an F# application layer
 
-**Status:** Proposed
+**Status:** Accepted, 2026-12-04
 **Date:** 2026-12-03
 **Related:** [OB-KDR-002](OB-KDR-002-repository-layout-and-toolchain.md), whose decisions 2, 3 and 7 this record changes
 
