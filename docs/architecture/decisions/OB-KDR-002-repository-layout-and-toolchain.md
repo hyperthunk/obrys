@@ -12,7 +12,7 @@
 2. **The projects.** `Obrys.Domain` holds the model and the checks and depends on no web or storage library. `Obrys.Store` holds aggregates over a graph held in memory and a system of record. `Obrys.Publication` writes documents for a word processor. `Obrys.Web` is the host and serves pages rendered on the server.
 3. **Languages.** F# for the domain, the store and the web host. C# where a library is easier to use from it, which is expected of `Obrys.Publication`. The boundary between the two is a project boundary.
 4. **The runtime is .NET 10**, pinned in `global.json`. Package versions are stated centrally and restored from lock files. The `dotnet` command is the entry point for build and test, and nothing else needs installing to build.
-5. **LATTICE is used at a pinned release.** `lattice.pin` names the tag. Its ontologies are fetched at that tag into a folder git ignores and resolved through its catalog with no network fetch at run time. No LATTICE file is copied into this repository.
+5. **LATTICE is used at a pinned release.** `lattice.pin` names the tag. Its ontologies are fetched at that tag into a folder git ignores and resolved through its catalog with no network fetch at run time. No LATTICE file is copied into this repository. The fetch is LATTICE's whole tree at the tag, added at the maintainer's decision on 2026-12-04, so that its compilers can be installed from it (OB-KDR-004).
 6. **Вивід holds the knowledge index and the work board**, bound by `vyvid.toml`, which also pins the commit of LATTICE whose registers and terms answer here.
 7. **The web host is ASP.NET Core.** The F# layer on it is not chosen by this record.
 8. **Decision records are `OB-KDR-nnn`**, and the first unit of work is `foundations`, with slices `OB-n`.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# The LATTICE release Obrys builds on. The ontologies are fetched at this tag into a folder git ignores, never copied into this repository (OB-KDR-002).
+# The LATTICE release Obrys builds on. LATTICE's tree is fetched at this tag into a folder git ignores, never copied into this repository (OB-KDR-002).
 # No tag is chosen yet. Slice OB-3 sets it.
 repository = "https://github.com/nebularis/lattice"
 tag = ""

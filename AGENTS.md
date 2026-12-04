@@ -32,7 +32,7 @@ We work iteratively. The agent suggests what to build next, and the maintainer v
 
 Do not add a directory at the root, or a new kind of directory anywhere, without an accepted decision record.
 
-LATTICE's ontologies are fetched at the release `lattice.pin` names, into a folder git ignores. Never copy a LATTICE file into this repository, and never edit a fetched one.
+LATTICE's tree is fetched at the release `lattice.pin` names, into a folder git ignores, and its ontologies and compilers are used from there. Never copy a LATTICE file into this repository, and never edit a fetched one.
 
 ## Asking the knowledge index
 
