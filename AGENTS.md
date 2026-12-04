@@ -28,6 +28,7 @@ We work iteratively. The agent suggests what to build next, and the maintainer v
 | `ontology/` | the applied ontology only: sources, shapes, schemes, examples and their documentation |
 | `src/` | the application's projects. `Obrys.Domain` depends on no web or storage library |
 | `tests/` | one test project for each source project |
+| `tools/` | scripts that set up and check a checkout. Nothing here ships |
 | `docs/architecture/decisions/` | decision records, `OB-KDR-nnn` |
 | `docs/developer/` | sketches, plans, status records, review requests, Validation Packs and the registers |
 | `LICENSES/` | the text of each licence a file's SPDX header or `REUSE.toml` names |

@@ -19,6 +19,7 @@ The .NET SDK named in `global.json` is all a build needs. From the root, run `do
 | `ontology/` | the applied ontology, its shapes, schemes and examples |
 | `src/` | the application's projects, `Obrys.Domain`, `Obrys.Store` and `Obrys.Application` in F#, `Obrys.Web` and `Obrys.Publication` in C# (OB-KDR-003) |
 | `tests/` | one test project for each source project |
+| `tools/` | scripts that set up and check a checkout, such as the setup for a cloud session |
 | `docs/architecture/decisions/` | decision records, `OB-KDR-nnn` |
 | `docs/developer/` | plans, sketches, status records, Validation Packs and the registers |
 | `LICENSES/` | the text of each licence a file names |

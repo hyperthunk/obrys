@@ -22,3 +22,7 @@
 - The domain can later be compiled for another host, such as a browser, since it depends on no web or storage library.
 - A developer needs only the .NET SDK to build. Вивід is needed for the index and the board, and not to build or test.
 - A second language in one solution asks a contributor to read both, which the project boundary keeps contained.
+
+## Addendum, 2026-12-04: a `tools/` root
+
+Accepted by the maintainer, 2026-12-04. `tools/` holds the scripts a developer or a session runs to set up and check a checkout, such as `tools/cloud-setup.sh`. Nothing under it ships, and nothing under `src/` depends on it.
