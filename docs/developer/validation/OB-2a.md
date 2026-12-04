@@ -90,3 +90,7 @@ Not asked for, and run to show the model test finds a fault. `InMemoryAssetStore
 - **`TryGet` was left out.** Its `out` value must be annotated as possibly null when the option is empty, which the null check would have to exempt.
 - **The package check matches ids by prefix** (`Expecto`, `FsCheck`, `MSTest`, `NSubstitute`, `YoloDev.Expecto.TestSdk`, `Microsoft.NET.Test.Sdk`, `Microsoft.Testing.`, `xunit`, `NUnit`, `coverlet`) and reads both the project files and the lock files.
 - **Both checks live in `Obrys.Application.Tests`**, the one test project that reaches all three assemblies and the repository root.
+
+## Windows
+
+The workflow passed on Linux and on Windows at commit `75f975c`.

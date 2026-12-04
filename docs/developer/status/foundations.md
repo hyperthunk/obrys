@@ -19,7 +19,7 @@ The repository's first layout is written: the working agreement, the licences, t
 |---|---|---|---|
 | OB-1 | the working agreement, licences, Вивід binding, decision records, registers and plan | building 2026-12-03 |  |
 | OB-2 | the solution, its projects, the SDK pin, package locks, the web layer and continuous integration | built 2026-12-04 |  |
-| OB-2a | the skeleton's tests on Expecto and FsCheck 3, a model-based test of the store, and no null across the language boundary | building 2026-12-04 |  |
+| OB-2a | the skeleton's tests on Expecto and FsCheck 3, a model-based test of the store, and no null across the language boundary | built 2026-12-04 |  |
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
 | OB-4 | the first vertical slice, one standard evaluated over twenty invented assets | planned | OB-3 |
 | OB-5 | the assets and the standard on pages rendered on the server | planned | OB-4 |
