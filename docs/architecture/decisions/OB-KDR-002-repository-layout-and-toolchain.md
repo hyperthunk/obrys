@@ -40,3 +40,7 @@ Accepted by the maintainer, 2026-12-05. Every IRI Obrys coins is under `https://
 Accepted by the maintainer, 2026-12-05. A `mise.toml` at the root names the .NET SDK that `global.json` pins, under `[tools]` and nothing else, so that a developer who uses mise gets that SDK in a shell where mise is active. mise stays optional. Decision 4 holds, `global.json` remains the pin the build obeys, and every command is still a plain `dotnet` command, never a `mise run` task. The file holds no environment, no tasks and no virtual environment, since Obrys has no Python and Вивід is installed outside the checkout.
 
 The version is written twice, in `global.json` and in `mise.toml`, because mise's dotnet backend does not read `global.json`. They are moved together. A mismatch is not silent, since `dotnet` then finds no compatible SDK and stops, so no check compares them. A check is added if the two are found to drift in practice. `tools/cloud-setup.sh` installs the SDK from `global.json` as before and does not use mise.
+
+## Addendum, 2026-12-05: a project for eligibility
+
+Accepted by the maintainer, 2026-12-05. `src/Obrys.Eligibility` holds the decision type, the plan, the evaluator and the reader through which they read a graph, by OB-KDR-007. It references no package and no other project. `Obrys.Store` implements its reader and `Obrys.Application` calls it, so no type of the engine reaches it, and a component LATTICE generates can replace it whole. Its tests are in `tests/Obrys.Eligibility.Tests`.
