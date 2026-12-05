@@ -80,8 +80,7 @@ let builtInCall: Gen<string * string> =
                 [ "", keyword + before + "(?x)"
                   "", "<http://www.w3.org/2005/xpath-functions#encode-for-uri>" + before + "(?x)"
                   "", "<http://www.w3.org/ns/sparql#" + local + ">" + before + "(?x)"
-                  "PREFIX " + prefix + ": <http://www.w3.org/2005/xpath-functions#> ", prefix + ":encode-for-uri" + before + "(?x)"
-                  "", "CALL(<http://www.w3.org/2005/xpath-functions#encode-for-uri>," + before + "?x)" ]
+                  "PREFIX " + prefix + ": <http://www.w3.org/2005/xpath-functions#> ", prefix + ":encode-for-uri" + before + "(?x)" ]
     }
 
 /// Text that holds the words of the built-in without calling it, for a string literal and a comment.

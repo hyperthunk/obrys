@@ -108,25 +108,32 @@ let private toQueryResult (result: obj) : Result<QueryResult, string> =
     | :? IGraph as graph -> graph.Triples |> Seq.toList |> List.map toTriple |> all |> Result.map Triples
     | other -> Error(sprintf "The engine gave a result of kind %s." (other.GetType().Name))
 
-let private syntax = SparqlQuerySyntax.Extended
+/// The parser reads SPARQL 1.1. The engine's Extended syntax is refused, so CALL and LET are a ParseFailed.
+let private syntax = SparqlQuerySyntax.Sparql_1_1
+
+/// Turns any exception the engine's parser raises into ParseFailed. The parser raises more than its own parse exception, for example a NullReferenceException for a prefixed name inside an EXISTS inside a BIND (TSD-122). Only the parse step is covered, and evaluation keeps its own two catches.
+let private parsing (parse: unit -> 'parsed) : Result<'parsed, Failure> =
+    try
+        Ok(parse ())
+    with
+    | :? RdfParseException as error -> Error(ParseFailed error.Message)
+    | error -> Error(ParseFailed(sprintf "The parser raised %s: %s" (error.GetType().FullName) error.Message))
+
+let private parseQuery (text: string) : Result<SparqlQuery, Failure> =
+    parsing (fun () -> SparqlQueryParser(syntax).ParseFromString text)
+
+let private parseUpdate (text: string) : Result<SparqlUpdateCommandSet, Failure> =
+    parsing (fun () -> SparqlUpdateParser(syntax).ParseFromString text)
 
 /// Parses text as it stands and gives the hits left in it. Nothing is replaced and nothing runs.
 let inspectQuery (text: string) : Result<Hit list, Failure> =
     EncodeForUri.ensureRegistered ()
-
-    try
-        Ok(checkQuery (SparqlQueryParser(syntax).ParseFromString text))
-    with :? RdfParseException as error ->
-        Error(ParseFailed error.Message)
+    parseQuery text |> Result.map checkQuery
 
 /// Parses an update as it stands and gives the hits left in it. Nothing is replaced and nothing runs.
 let inspectUpdate (text: string) : Result<Hit list, Failure> =
     EncodeForUri.ensureRegistered ()
-
-    try
-        Ok(checkUpdate (SparqlUpdateParser(syntax).ParseFromString text))
-    with :? RdfParseException as error ->
-        Error(ParseFailed error.Message)
+    parseUpdate text |> Result.map checkUpdate
 
 /// Replaces each call of the built-in in a text, in the syntax the engine parses it in. Nothing is parsed or run.
 let replaceCalls (text: string) : Replacement.Outcome =
@@ -143,36 +150,36 @@ let private replaced (text: string) (parse: string -> Result<'parsed, Failure>) 
 /// Runs a query. The text is replaced, parsed and checked first, and a query the check refuses does not run.
 let runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
     replaced text (fun changed ->
-        try
-            let parsed = SparqlQueryParser(syntax).ParseFromString changed
-
+        parseQuery changed
+        |> Result.bind (fun parsed ->
             match checkQuery parsed with
             | [] ->
-                use processor = new LeviathanQueryProcessor(dataset.Engine)
+                try
+                    use processor = new LeviathanQueryProcessor(dataset.Engine)
 
-                processor.ProcessQuery parsed
-                |> toQueryResult
-                |> Result.mapError EvaluationFailed
-            | hits -> Error(Refused hits)
-        with
-        | :? RdfParseException as error -> Error(ParseFailed error.Message)
-        | :? RdfException as error -> Error(EvaluationFailed error.Message))
+                    processor.ProcessQuery parsed
+                    |> toQueryResult
+                    |> Result.mapError EvaluationFailed
+                with
+                | :? RdfParseException as error -> Error(ParseFailed error.Message)
+                | :? RdfException as error -> Error(EvaluationFailed error.Message)
+            | hits -> Error(Refused hits)))
 
 /// Runs an update. The text is replaced, parsed and checked first, and an update the check refuses does not run.
 let runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
     replaced text (fun changed ->
-        try
-            let parsed = SparqlUpdateParser(syntax).ParseFromString changed
-
+        parseUpdate changed
+        |> Result.bind (fun parsed ->
             match checkUpdate parsed with
             | [] ->
-                LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
-                dataset.Flush()
-                Ok()
-            | hits -> Error(Refused hits)
-        with
-        | :? RdfParseException as error -> Error(ParseFailed error.Message)
-        | :? RdfException as error -> Error(EvaluationFailed error.Message))
+                try
+                    LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
+                    dataset.Flush()
+                    Ok()
+                with
+                | :? RdfParseException as error -> Error(ParseFailed error.Message)
+                | :? RdfException as error -> Error(EvaluationFailed error.Message)
+            | hits -> Error(Refused hits)))
 
 /// Every quad in the dataset, in no stated order.
 let quads (dataset: Dataset) : Result<Quad list, string> =
@@ -200,20 +207,22 @@ type UpstreamLiteral = { Lexical: string option; Language: string option }
 let upstreamEncodeForUri () : Result<UpstreamLiteral option, Failure> =
     EncodeForUri.ensureRegistered ()
 
-    try
-        use processor = new LeviathanQueryProcessor(Dataset().Engine)
+    parseQuery probeQuery
+    |> Result.bind (fun parsed ->
+        try
+            use processor = new LeviathanQueryProcessor(Dataset().Engine)
 
-        match processor.ProcessQuery(SparqlQueryParser(syntax).ParseFromString probeQuery) with
-        | :? SparqlResultSet as set ->
-            Ok(
-                Seq.tryHead set
-                |> Option.bind (fun row -> if row.HasBoundValue "e" then Some row["e"] else None)
-                |> Option.bind (fun node ->
-                    match node with
-                    | :? ILiteralNode as literal -> Some { Lexical = Option.ofObj literal.Value; Language = Option.ofObj literal.Language }
-                    | _ -> None)
-            )
-        | other -> Error(EvaluationFailed(sprintf "The engine gave a result of kind %s." (other.GetType().Name)))
-    with
-    | :? RdfParseException as error -> Error(ParseFailed error.Message)
-    | :? RdfException as error -> Error(EvaluationFailed error.Message)
+            match processor.ProcessQuery parsed with
+            | :? SparqlResultSet as set ->
+                Ok(
+                    Seq.tryHead set
+                    |> Option.bind (fun row -> if row.HasBoundValue "e" then Some row["e"] else None)
+                    |> Option.bind (fun node ->
+                        match node with
+                        | :? ILiteralNode as literal -> Some { Lexical = Option.ofObj literal.Value; Language = Option.ofObj literal.Language }
+                        | _ -> None)
+                )
+            | other -> Error(EvaluationFailed(sprintf "The engine gave a result of kind %s." (other.GetType().Name)))
+        with
+        | :? RdfParseException as error -> Error(ParseFailed error.Message)
+        | :? RdfException as error -> Error(EvaluationFailed error.Message))

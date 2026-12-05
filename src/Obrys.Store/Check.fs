@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// The check that refuses a parsed query or update still holding the built-in, an unknown function, a call chosen at run time, a SERVICE or a LOAD (OB-KDR-006, decision 6).
+/// The check that refuses a parsed query or update still holding the built-in, an unknown function, a call chosen at run time, a SERVICE, a LOAD, or a property path form the engine evaluates wrongly (OB-KDR-006, decision 6).
 ///
 /// It reads the parsed object, which is what the engine evaluates from, through public members alone. It depends on no option of the engine, since an extension function that is not registered evaluates to unbound with no error, and so does a replacement that was forgotten.
 module internal Obrys.Store.Check
@@ -12,6 +12,7 @@ open VDS.RDF.Query.Expressions.Functions
 open VDS.RDF.Query.Expressions.Functions.Sparql
 open VDS.RDF.Query.Expressions.Functions.Sparql.Boolean
 open VDS.RDF.Query.Expressions.Primary
+open VDS.RDF.Query.Paths
 open VDS.RDF.Query.Patterns
 open VDS.RDF.Update
 open VDS.RDF.Update.Commands
@@ -28,14 +29,20 @@ type Reason =
     | BuiltInXPath
     /// A function the engine does not know, which evaluates to unbound with no error.
     | UnknownFunction of iri: string
-    /// A CALL whose function is a built-in IRI.
+    /// A CALL whose function is a built-in IRI. The entry point parses in SPARQL 1.1, which refuses CALL, so the entry point never reaches this. It stays as defence in depth for a caller that parses in the engine's Extended syntax.
     | CallOfBuiltIn
-    /// A CALL whose function is chosen at run time, which the check cannot see.
+    /// A CALL whose function is chosen at run time, which the check cannot see. Unreachable through the entry point for the same reason.
     | ComputedCall
     /// A SERVICE, which would send the query to a remote endpoint (threat T3).
     | Service
     /// A LOAD, which would fetch a remote document (threat T3).
     | Load
+    /// A negated property set in a path, which the engine evaluates wrongly with a constant at either end (the property path spike's D2).
+    | PathNegatedSet
+    /// The zero-or-one form of a path, which the engine evaluates with the wrong number of rows when its start is bound by an earlier pattern (D5) and wrongly with a value bound by VALUES (D3, D6).
+    | PathZeroOrOne
+    /// An alternative inside a path, which the engine evaluates with the wrong number of rows when its start is bound by an earlier pattern (D5).
+    | PathAlternative
 
 /// A reason and where in the query or update it was found.
 type Hit = { Reason: Reason; Path: string }
@@ -50,6 +57,9 @@ let describe (hit: Hit) : string =
         | ComputedCall -> "a CALL whose function is computed"
         | Service -> "a SERVICE"
         | Load -> "a LOAD"
+        | PathNegatedSet -> "a negated property set in a path"
+        | PathZeroOrOne -> "the zero-or-one form of a path"
+        | PathAlternative -> "an alternative in a path"
 
     sprintf "%s at %s" what hit.Path
 
@@ -63,6 +73,19 @@ let private filterExpression (filter: VDS.RDF.Query.Filters.ISparqlFilter | null
     | null -> null
     | found -> found.Expression
 
+/// The path forms the engine evaluates wrongly, in a path and in every path inside it. Plain properties, an inverse, a sequence, and the zero-or-more and one-or-more forms are allowed.
+let rec private pathForms (path: string) (candidate: ISparqlPath | null) : Hit list =
+    match candidate with
+    | null -> []
+    | found ->
+        match found with
+        | :? NegatedSet -> [ { Reason = PathNegatedSet; Path = path } ]
+        | :? ZeroOrOne as zeroOrOne -> { Reason = PathZeroOrOne; Path = path } :: pathForms path zeroOrOne.Path
+        | :? AlternativePath as alternative -> { Reason = PathAlternative; Path = path } :: (pathForms path alternative.LhsPath @ pathForms path alternative.RhsPath)
+        | :? BaseUnaryPath as unary -> pathForms path unary.Path
+        | :? BaseBinaryPath as binary -> pathForms path binary.LhsPath @ pathForms path binary.RhsPath
+        | _ -> []
+
 let rec private expression (path: string) (candidate: ISparqlExpression | null) : Hit list =
     match candidate with
     | null -> []
@@ -73,7 +96,7 @@ let rec private expression (path: string) (candidate: ISparqlExpression | null) 
             | :? XPathBuiltIn -> [ { Reason = BuiltInXPath; Path = path } ]
             | :? UnknownFunction as unknown -> [ { Reason = UnknownFunction unknown.Functor; Path = path } ]
             | :? CallFunction as call ->
-                // CALL names its function at run time. A constant IRI can be checked and anything else cannot.
+                // CALL names its function at run time. A constant IRI can be checked and anything else cannot. The entry point parses in SPARQL 1.1, which refuses CALL, so this is unreachable through it and stays as defence in depth.
                 match Seq.tryHead call.Arguments with
                 | Some(:? ConstantTerm as constant) ->
                     match constant.Node with
@@ -108,7 +131,9 @@ and private pattern (path: string) (graphPattern: GraphPattern) : Hit list =
         |> List.collect (fun triplePattern ->
             match triplePattern with
             | :? BindPattern as bind -> expression (path + "/BIND") bind.AssignExpression
+            // The entry point parses in SPARQL 1.1, which refuses LET, so this is unreachable through it. It stays as defence in depth for a caller that parses in the engine's Extended syntax.
             | :? LetPattern as assignment -> expression (path + "/LET") assignment.AssignExpression
+            | :? PropertyPathPattern as pathPattern -> pathForms (path + "/path") pathPattern.Path
             | :? FilterPattern as filter -> expression (path + "/FILTER") (filterExpression filter.Filter)
             | :? SubQueryPattern as sub -> query (path + "/subquery") sub.SubQuery
             | _ -> [])
