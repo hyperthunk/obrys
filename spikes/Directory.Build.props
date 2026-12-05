@@ -1,0 +1,3 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- A spike takes none of the repository's build settings, so this file stops the search for the one at the root. -->
+<Project />

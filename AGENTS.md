@@ -29,6 +29,7 @@ We work iteratively. The agent suggests what to build next, and the maintainer v
 | `src/` | the application's projects. `Obrys.Domain` depends on no web or storage library |
 | `tests/` | one test project for each source project |
 | `tools/` | scripts that set up and check a checkout. Nothing here ships |
+| `spikes/` | experiments that answer a question before a decision, each with a README. Outside the solution, and nothing depends on one |
 | `docs/architecture/decisions/` | decision records, `OB-KDR-nnn` |
 | `docs/developer/` | sketches, plans, status records, review requests, Validation Packs and the registers |
 | `LICENSES/` | the text of each licence a file's SPDX header or `REUSE.toml` names |

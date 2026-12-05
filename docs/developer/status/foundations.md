@@ -31,3 +31,4 @@ The repository's first layout is written: the working agreement, the licences, t
 - 2026-12-03: the repository's first layout written at the maintainer's request, with OB-KDR-001 and OB-KDR-002 accepted by the maintainer the same day.
 - 2026-12-05: TD-01 and TD-02 closed, recorded in the [hardening Validation Pack](../validation/hardening-2026-12-05.md). The workflow passed on Linux and on Windows at `ed06c2c` with both actions pinned by commit. OB-KDR-006 proposed after a spike of the `ENCODE_FOR_URI` rewrite, a first threat model proposed, and the OB-4 sketch written.
 - 2026-12-05: OB-2c planned, with a runbook for the maintainer. An addendum to OB-KDR-001 proposed, on the ontology's licence.
+- 2026-12-05: a `spikes/` root accepted by the maintainer as an addendum to OB-KDR-002, and the first spike kept there, the algebra rewrite of `ENCODE_FOR_URI` with its 262 cases.

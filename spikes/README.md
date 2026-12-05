@@ -1,0 +1,13 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Spikes
+
+An experiment that answers a question before a decision is made, kept so its evidence can be run again. Each has a folder and a README that says the question, what was found and when.
+
+- Nothing under `src/` or `tests/` depends on a spike, and no spike is in the solution, so the build and the workflow do not see it.
+- A spike takes none of the repository's build settings or central package versions. It may use a package no decision record covers, since nothing here ships. The audit still applies when it is restored.
+- A spike is not maintained. When its question is answered and its cases have moved into a test project, the maintainer decides whether it stays.
+
+| Spike | Question | Found |
+|---|---|---|
+| [encode-for-uri-algebra-rewrite](encode-for-uri-algebra-rewrite/README.md) | can a rewrite of the parsed algebra give a correct `ENCODE_FOR_URI` on dotNetRDF in every position | every position but `GROUP BY`, `HAVING` and `ORDER BY`, and only where the caller wires it |

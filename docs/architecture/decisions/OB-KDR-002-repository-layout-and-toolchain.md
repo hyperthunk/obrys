@@ -26,3 +26,7 @@
 ## Addendum, 2026-12-04: a `tools/` root
 
 Accepted by the maintainer, 2026-12-04. `tools/` holds the scripts a developer or a session runs to set up and check a checkout, such as `tools/cloud-setup.sh`. Nothing under it ships, and nothing under `src/` depends on it.
+
+## Addendum, 2026-12-05: a `spikes/` root
+
+Accepted by the maintainer, 2026-12-05. `spikes/` holds experiments that answer a question before a decision is made, each in a folder with a README that says the question, what was found and when. No spike is in the solution, nothing under `src/` or `tests/` depends on one, and a spike takes none of the repository's build settings or central package versions, so it may use a package no decision record covers. The maintainer decides whether a spike stays once its cases have moved into a test project.

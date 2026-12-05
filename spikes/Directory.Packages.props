@@ -1,0 +1,3 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- A spike states its own package versions, so this file stops the search for the central versions at the root. -->
+<Project />
