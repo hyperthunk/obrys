@@ -35,6 +35,7 @@ let private isUnreserved (c: char) : bool =
 /// fn:encode-for-uri over a string. The text is encoded as UTF-8 and every byte outside A-Z a-z 0-9 - _ . ~ becomes %XX with upper-case hex. A lone surrogate becomes U+FFFD.
 let encode (text: string) : string =
     let bytes = UTF8Encoding(false, false).GetBytes text
+    // Called once for each solution a query evaluates, so one local builder stands in for a string for each byte.
     let builder = StringBuilder(bytes.Length * 3)
 
     for b in bytes do
