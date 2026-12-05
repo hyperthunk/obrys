@@ -4,6 +4,9 @@
     <Compile Include="AssetStore.fs" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="dotNetRdf.Core" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Obrys.Domain/Obrys.Domain.fsproj" />
   </ItemGroup>
 </Project>
