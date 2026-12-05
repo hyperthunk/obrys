@@ -20,6 +20,7 @@
     <Compile Include="UpstreamTests.fs" />
     <Compile Include="LayerTests.fs" />
     <Compile Include="PinTests.fs" />
+    <Compile Include="NamespaceTests.fs" />
     <Compile Include="RegistrationTests.fs" />
     <Compile Include="EligibilityFixtures.fs" />
     <Compile Include="EligibilityReaderTests.fs" />

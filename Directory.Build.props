@@ -16,6 +16,8 @@
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- The one statement of the base of every IRI Obrys coins (OB-KDR-002, addendum of 2026-12-05). It ends in a slash. Build-time configuration, never a run-time setting, since an IRI is a name fixed for a release. Obrys.Domain turns it into a module of constants, and no other file writes it. -->
+    <ObrysBaseIri Condition="'$(ObrysBaseIri)' == ''">https://www.nebularis.org/</ObrysBaseIri>
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
     <ImplicitUsings>enable</ImplicitUsings>

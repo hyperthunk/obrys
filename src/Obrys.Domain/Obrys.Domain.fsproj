@@ -1,6 +1,54 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ObrysNamespacesFile>$(BaseIntermediateOutputPath)Obrys.Namespaces.g.fs</ObrysNamespacesFile>
+  </PropertyGroup>
   <ItemGroup>
+    <!-- Generated at build from ObrysBaseIri, so it is compiled first and is never committed. -->
+    <Compile Include="$(ObrysNamespacesFile)" />
     <Compile Include="Asset.fs" />
   </ItemGroup>
+  <!-- Writes the module of constants. The file is rewritten only when its text differs, so an unchanged base leaves its timestamp alone and the compiler has nothing to redo. A target with Inputs and Outputs would miss a base changed on the command line, which touches no input file. -->
+  <Target Name="WriteObrysNamespaces" BeforeTargets="CoreCompile;CompileDesignTime">
+    <PropertyGroup>
+      <!-- Only the ASCII characters of an IRI that need no escape in an F# string literal are allowed, so the quote, the backslash, the angle brackets and white space are refused. MSBuild would turn a backslash in an item into a slash. -->
+      <_ObrysBaseIriValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(ObrysBaseIri)', '^https?://[A-Za-z0-9._~:/?#@!$&amp;()*+,;=%\[\]-]+/$'))</_ObrysBaseIriValid>
+    </PropertyGroup>
+    <Error Condition="'$(_ObrysBaseIriValid)' != 'True'" Text="ObrysBaseIri must be an absolute http or https IRI of ASCII characters that need no escape in an F# string, ending in a slash. It is '$(ObrysBaseIri)'." />
+    <PropertyGroup>
+      <!-- A percent sign and a semicolon are legal in an IRI, and MSBuild would read them as an escape and as a list separator. -->
+      <_ObrysBaseIriFs>$(ObrysBaseIri.Replace('%', '%25').Replace(';', '%3B'))</_ObrysBaseIriFs>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ObrysNamespacesLine Include="// &lt;auto-generated&gt; from ObrysBaseIri in Directory.Build.props by Obrys.Domain.fsproj. Do not edit, and do not commit." />
+      <_ObrysNamespacesLine Include="/// The base of every IRI Obrys coins, and the namespaces and prefixes built on it (OB-KDR-002)." />
+      <_ObrysNamespacesLine Include="module Obrys.Domain.Namespaces" />
+      <_ObrysNamespacesLine Include="/// The base IRI. It ends in a slash." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let Base = &quot;$(_ObrysBaseIriFs)&quot;" />
+      <_ObrysNamespacesLine Include="/// The namespace of Obrys's own functions." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let FunctionNamespace = Base + &quot;obrys/fn#&quot;" />
+      <_ObrysNamespacesLine Include="/// The IRI of the function that stands in for ENCODE_FOR_URI (OB-KDR-006)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let EncodeForUri = FunctionNamespace + &quot;encode-for-uri&quot;" />
+      <_ObrysNamespacesLine Include="/// The namespace of the governance module." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let Governance = Base + &quot;governance#&quot;" />
+      <_ObrysNamespacesLine Include="/// The prefix of the governance module." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let GovernancePrefix = &quot;govn&quot;" />
+      <_ObrysNamespacesLine Include="/// The namespace of the estate module." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let Estate = Base + &quot;it-asset-management#&quot;" />
+      <_ObrysNamespacesLine Include="/// The prefix of the estate module." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let EstatePrefix = &quot;itam&quot;" />
+    </ItemGroup>
+    <MakeDir Directories="$(BaseIntermediateOutputPath)" />
+    <WriteLinesToFile File="$(ObrysNamespacesFile)" Lines="@(_ObrysNamespacesLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(ObrysNamespacesFile)" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -54,4 +54,10 @@ Accepted by the maintainer, 2026-12-05. It narrows the namespace addendum above 
 | `governance` | governing instruments and their clauses | `https://www.nebularis.org/governance#` | `govn` |
 | `estate` | an enterprise's data as it bears on architecture | `https://www.nebularis.org/it-asset-management#` | `itam` |
 
-A term is written as, for example, `https://www.nebularis.org/governance#Standard`. The function of OB-KDR-006 keeps its IRI until the maintainer says whether it moves as well.
+A term is written as, for example, `https://www.nebularis.org/governance#Standard`. This addendum left the function of OB-KDR-006 at its IRI, and the addendum below moves it.
+
+## Addendum, 2026-12-05: the function's IRI, and one statement of the base
+
+Accepted by the maintainer, 2026-12-05. Obrys is an application and not part of LATTICE's `neuro-semantic` namespace, so the function of OB-KDR-006 moves from `https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri` to `https://www.nebularis.org/obrys/fn#encode-for-uri`. This replaces the form of the first namespace addendum above, in which every IRI sat under `neuro-semantic/obrys/`.
+
+No IRI of ours is written in code. The base, `https://www.nebularis.org/`, is stated once, as the MSBuild property `ObrysBaseIri` in `Directory.Build.props`. It is build-time configuration, since an IRI is a name fixed for a release and data written under one base must not be read under another by changing a run-time setting. `Obrys.Domain` writes the module `Obrys.Domain.Namespaces` into its intermediate output folder at build, with the base, the function's namespace and IRI, and the namespaces and prefixes of the two modules above. The file is never committed, and every project that needs one of our IRIs reads it there. `Obrys.Domain` is the lowest project that `Obrys.Store` and `Obrys.Application` may reference. `Obrys.Eligibility` names only LATTICE's terms and needs none of it. A test in `tests/Obrys.Store.Tests` fails on a file under `src/` that writes the host outside LATTICE's namespaces, and another pins the function's IRI, so a change of base is seen as a decision.
