@@ -89,6 +89,47 @@ let tests =
                   Expect.equal changed text "The text was changed."
               | other -> failtestf "The replacement gave %A." other
 
+          // Review found the replacement cutting a built-in IRI or QName wherever it appeared, so that a data IRI was rewritten to ours and the query answered about another term.
+          // The span is now cut only where an argument list opens after it, or where it is the first argument of a CALL.
+          testList
+              "an IRI or QName that is a term and not a call is left alone"
+              [ for name, text in
+                    [ "an IRI as a triple object", header + "SELECT * WHERE { ?s ?p " + xpath + " }"
+                      "an IRI as a VALUES member", header + "SELECT * WHERE { VALUES ?f { " + xpath + " } }"
+                      "the SPARQL namespace IRI as a triple object", header + "SELECT * WHERE { ?s ?p <http://www.w3.org/ns/sparql#ENCODE_FOR_URI> }"
+                      "a QName as a triple object", header + "PREFIX fn: <http://www.w3.org/2005/xpath-functions#> SELECT * WHERE { ?s ?p fn:encode-for-uri }"
+                      "an IRI as a subject and a predicate", header + "SELECT * WHERE { " + xpath + " " + xpath + " ?o }"
+                      "an IRI as a CALL argument that is not the first", header + "SELECT ?e WHERE { <urn:s1> s:label ?x . BIND(CALL(<urn:other>, " + xpath + ") AS ?e) }" ] ->
+                    testCase name (fun () ->
+                        match replaceCalls text with
+                        | Replacement.Replaced(changed, calls) ->
+                            Expect.equal calls 0 "A term was taken for a call."
+                            Expect.equal changed text "The text was changed."
+                        | other -> failtestf "The replacement gave %A." other) ]
+
+          testCase "a data IRI that is the built-in's own is still the term the query asks about"
+          <| fun () ->
+              let dataset = seededDataset ()
+              Expect.equal (runUpdate dataset (header + "INSERT DATA { <urn:s9> <urn:p> " + xpath + " }")) (Ok()) "The update did not run."
+
+              Expect.equal
+                  (runQuery dataset (header + "SELECT ?s WHERE { ?s <urn:p> " + xpath + " }") |> Result.map formatResult)
+                  (Ok [ "s=<urn:s9>" ])
+                  "The query did not find the subject of the data IRI."
+
+          testList
+              "a call is still replaced with a gap, a line break or a comment before its bracket"
+              [ for name, gap in [ "a space", " "; "a line break", "\n"; "a comment", " # note\n "; "a comment between line breaks", "\r\n# note\r\n" ] do
+                    testCase name (fun () -> givesA (bindQuery ("<http://www.w3.org/2005/xpath-functions#encode-for-uri>" + gap + "(?x)")))
+                    testCase (name + ", as a QName") (fun () ->
+                        givesA (header + "PREFIX fn: <http://www.w3.org/2005/xpath-functions#> SELECT ?e WHERE { <urn:s1> s:label ?x . BIND(fn:encode-for-uri" + gap + "(?x) AS ?e) }")) ]
+
+          testCase "a call with no argument is still replaced, and the engine then refuses it as a wrong argument count"
+          <| fun () ->
+              match replaceCalls (bindQuery (xpath + "()")) with
+              | Replacement.Replaced(_, calls) -> Expect.equal calls 1 "The call with an empty argument list was not replaced."
+              | other -> failtestf "The replacement gave %A." other
+
           testCase "a call after a line break and an astral character on the same line is replaced"
           <| fun () ->
               // The tokeniser counts positions in characters or in code points. A call after an astral character shows which, and a miscount would be refused by the span check.

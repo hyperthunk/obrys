@@ -118,6 +118,10 @@ The upstream test and the q15z test were not seeded. Each asserts a value the en
 - One test alone, run as `dotnet Obrys.Store.Tests.dll --filter "<name>"` from `tests/Obrys.Store.Tests/bin/Release/net10.0`, passed with 1 of 1 for q02, u03 and the sixteen threads on the final tree. e07, x06 (an ORDER BY case) and the upstream test passed alone earlier in the session on the same source.
 - Two of the suite's own tests do the same in a fresh process, so a regression in the registration's place is not left to someone running one test.
 
+## A fault found in review
+
+The replacement cut a built-in IRI or QName wherever it appeared, so a data IRI as a triple object or a VALUES member was rewritten to ours and the query answered about another term. The tokeniser gives a left bracket token (59) after an IRI that is called, also for an empty argument list, which is 59 then a right bracket (60), and it gives a comment as a token (90), which the scan now skips. The scan keeps a built-in IRI or QName span only if the next token is a left bracket or the IRI is the first argument of a `CALL`. `SpellingTests` holds it with six tests that failed before the fix (an IRI as a triple object, as a VALUES member, as a subject and predicate, a namespace IRI as an object, a QName as an object, and an IRI as a second `CALL` argument), and with tests that a call is still replaced after a space, a line break or a comment, as an IRI and as a QName, and with an empty argument list. After the fix a clean tree gives a locked restore with no report, 0 warnings, and 615 tests passed, which are 6, 586, 13, 3 and 7 for Domain, Store, Application, Publication and Web. The 262 cases, the refusals and e07 are unchanged.
+
 ## Records changed
 
 - `docs/developer/technical-debt.md` has TD-03, the AngleSharp pin, and TD-04, the function with its replacement and check. Each names the test that says when it can go.

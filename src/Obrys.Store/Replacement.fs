@@ -42,15 +42,27 @@ let private checkedSpan (text: string) (starts: int[]) (token: IToken) (isExpect
     else
         Ok { From = from; To = until }
 
-/// Prefixes declared so far, and the prefix whose IRI the next IRI token gives.
-type private Scan = { Pending: string option; Prefixes: Map<string, string>; Spans: Span list }
+/// Where the scan is in a CALL, which names its function as its first argument.
+type private CallState =
+    | Outside
+    | AfterCall
+    | AfterOpen
+
+/// Prefixes declared so far, the prefix whose IRI the next IRI token gives, and the span of a built-in IRI or QName waiting for the token after it. The span is cut only if that token opens an argument list or the IRI is the first argument of a CALL, since anywhere else it is a term and not a call.
+type private Scan =
+    { Pending: string option
+      Prefixes: Map<string, string>
+      Spans: Span list
+      Candidate: (Span * bool) option
+      Call: CallState }
 
 /// The text a token holds, which is empty where the tokeniser gave none.
 let private valueOf (token: IToken) : string = defaultArg (Option.ofObj token.Value) ""
 
-/// Takes the next token into the scan, or stops with the reason a span is wrong.
-let private step (text: string) (starts: int[]) (scan: Scan) (token: IToken) : Result<Scan, string> =
+/// Takes a token into the scan, or stops with the reason a span is wrong.
+let private scanToken (text: string) (starts: int[]) (scan: Scan) (token: IToken) : Result<Scan, string> =
     let add (span: Result<Span, string>) = span |> Result.map (fun found -> { scan with Spans = found :: scan.Spans })
+    let wait (span: Result<Span, string>) = span |> Result.map (fun found -> { scan with Candidate = Some(found, scan.Call = AfterOpen) })
 
     let kind = token.TokenType
     let value' = valueOf token
@@ -67,17 +79,36 @@ let private step (text: string) (starts: int[]) (scan: Scan) (token: IToken) : R
         checkedSpan text starts token (fun found -> found = value')
         |> Result.bind (fun inner ->
             if inner.From > 0 && text[inner.From - 1] = '<' && inner.To < text.Length && text[inner.To] = '>' then
-                add (Ok { From = inner.From - 1; To = inner.To + 1 })
+                wait (Ok { From = inner.From - 1; To = inner.To + 1 })
             else
                 Error "IRI token not enclosed in angle brackets")
     elif kind = Token.QNAME then
         let colon = value'.IndexOf ':'
 
         match (if colon >= 0 then Map.tryFind (value'.Substring(0, colon + 1)) scan.Prefixes else None) with
-        | Some ns when isBuiltInIri (ns + value'.Substring(colon + 1)) -> checkedSpan text starts token (fun found -> found = value') |> add
+        | Some ns when isBuiltInIri (ns + value'.Substring(colon + 1)) -> checkedSpan text starts token (fun found -> found = value') |> wait
         | _ -> Ok scan
     else
         Ok scan
+
+/// Takes the next token into the scan. A comment is skipped, so that one between an IRI and its bracket changes nothing. A waiting span is kept when this token opens an argument list or the IRI was the first argument of a CALL, and dropped otherwise.
+let private step (text: string) (starts: int[]) (scan: Scan) (token: IToken) : Result<Scan, string> =
+    let kind = token.TokenType
+
+    if kind = Token.COMMENT then
+        Ok scan
+    else
+        let resolved =
+            match scan.Candidate with
+            | Some(span, firstArgumentOfCall) when kind = Token.LEFTBRACKET || firstArgumentOfCall -> { scan with Candidate = None; Spans = span :: scan.Spans }
+            | _ -> { scan with Candidate = None }
+
+        let call =
+            if kind = Token.CALL then AfterCall
+            elif kind = Token.LEFTBRACKET && scan.Call = AfterCall then AfterOpen
+            else Outside
+
+        scanToken text starts resolved token |> Result.map (fun next -> { next with Call = call })
 
 /// The spans of every call of the built-in, in the order the tokeniser met them.
 let private findSpans (text: string) (syntax: SparqlQuerySyntax) : Result<Span list, string> =
@@ -95,7 +126,7 @@ let private findSpans (text: string) (syntax: SparqlQuerySyntax) : Result<Span l
             | Ok next -> loop next
             | Error reason -> Error reason
 
-    loop { Pending = None; Prefixes = Map.empty; Spans = [] }
+    loop { Pending = None; Prefixes = Map.empty; Spans = []; Candidate = None; Call = Outside }
 
 /// Replaces each call of the built-in in the text. The syntax is the one the text will be parsed in.
 let apply (syntax: SparqlQuerySyntax) (text: string) : Outcome =
