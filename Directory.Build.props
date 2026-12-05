@@ -9,6 +9,10 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- The SDK carries its own copy of FSharp.Core, whose content hash differs from the published package. Restore from the package source alone, so one lock file holds on every platform. -->
     <DisableImplicitLibraryPacksFolder>true</DisableImplicitLibraryPacksFolder>
+    <!-- State the audit, never rest on the SDK default. Every advisory, direct or transitive, of any severity, fails the restore under warnings as errors. -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
