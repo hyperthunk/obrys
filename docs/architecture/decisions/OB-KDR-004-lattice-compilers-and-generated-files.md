@@ -29,3 +29,7 @@ LATTICE's layers are configured with profiles, and its compilers turn a project'
 - **Compilers ported to .NET.** Two implementations to keep in agreement, with no gain at run time.
 - **Generating in every build, with nothing committed.** Python in every build, and a changed query is invisible in review.
 - **Compilers published as packages.** A second version to keep in step with the ontologies, and release work in LATTICE that the fetch makes unnecessary.
+
+## Addendum, 2026-12-05: narrowed for Eligibility
+
+Accepted by the maintainer, 2026-12-05, with [OB-KDR-007](OB-KDR-007-eligibility-evaluated-at-run-time.md). Eligibility criteria arise while the application runs, so they are evaluated by a plan and an evaluator written in F#. The compilers still run at design time, for fixture profiles, and their committed output is the oracle the evaluator is tested against and not what a deployment runs. Decisions 2 to 4 stand. Decision 1's "no compiler is ported to .NET" stands for the compilers.

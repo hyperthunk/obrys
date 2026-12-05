@@ -2,7 +2,7 @@
 
 # OB-KDR-007: Eligibility is evaluated at run time, from criteria held as data, by a plan and an evaluator written in F#
 
-**Status:** Proposed, 2026-12-05, for the maintainer's review
+**Status:** Accepted, 2026-12-05
 **Date:** 2026-12-05
 **Related:** [OB-KDR-004](OB-KDR-004-lattice-compilers-and-generated-files.md), whose decisions 1 and 3 this record narrows for Eligibility. [OB-KDR-006](OB-KDR-006-dotnetrdf.md), whose decision 2 it replaces. [OB-KDR-005](OB-KDR-005-testing.md)
 

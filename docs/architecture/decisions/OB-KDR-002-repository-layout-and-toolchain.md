@@ -30,3 +30,7 @@ Accepted by the maintainer, 2026-12-04. `tools/` holds the scripts a developer o
 ## Addendum, 2026-12-05: a `spikes/` root
 
 Accepted by the maintainer, 2026-12-05. `spikes/` holds experiments that answer a question before a decision is made, each in a folder with a README that says the question, what was found and when. No spike is in the solution, nothing under `src/` or `tests/` depends on one, and a spike takes none of the repository's build settings or central package versions, so it may use a package no decision record covers. The maintainer decides whether a spike stays once its cases have moved into a test project.
+
+## Addendum, 2026-12-05: Obrys's namespace
+
+Accepted by the maintainer, 2026-12-05. Every IRI Obrys coins is under `https://www.nebularis.org/neuro-semantic/obrys/`, in the form LATTICE's layers use, so a module's terms are at `https://www.nebularis.org/neuro-semantic/obrys/<module>#`. The function of OB-KDR-006 is `https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri`. An IRI is a name and need not resolve. Examples and fixtures use `example.org`.

@@ -133,3 +133,7 @@ The last is what decision 5 takes. It is a change to the text, made only where t
 - **A store reached over HTTP**, such as Jena Fuseki or Oxigraph's server. A conformant engine, a second process to deploy and secure, and a network hop in every evaluation.
 - **Oxigraph through a native binding.** Not investigated beyond noting that native code would enter the build on two systems.
 - **Waiting for a corrected dotNetRDF release.** OB-4 would wait on a date nobody here sets.
+
+## Addendum, 2026-12-05: what the engine is for
+
+Accepted by the maintainer, 2026-12-05, with [OB-KDR-007](OB-KDR-007-eligibility-evaluated-at-run-time.md), which replaces decision 2. The engine holds the graph, answers the store's own reads and runs LATTICE's compiled SPARQL as the oracle in tests. It does not decide eligibility in a deployment. The entry point parses SPARQL 1.1 and not the engine's extended syntax, so `CALL` and `LET` are parse failures, and the function's IRI is the one OB-KDR-002's addendum states.
