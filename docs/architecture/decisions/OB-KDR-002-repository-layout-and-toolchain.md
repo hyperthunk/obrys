@@ -44,3 +44,14 @@ The version is written twice, in `global.json` and in `mise.toml`, because mise'
 ## Addendum, 2026-12-05: a project for eligibility
 
 Accepted by the maintainer, 2026-12-05. `src/Obrys.Eligibility` holds the decision type, the plan, the evaluator and the reader through which they read a graph, by OB-KDR-007. It references no package and no other project. `Obrys.Store` implements its reader and `Obrys.Application` calls it, so no type of the engine reaches it, and a component LATTICE generates can replace it whole. Its tests are in `tests/Obrys.Eligibility.Tests`.
+
+## Addendum, 2026-12-05: the modules' namespaces
+
+Accepted by the maintainer, 2026-12-05. It narrows the namespace addendum above for the ontology's modules. LATTICE is a neuro-semantic framework and Obrys is an application built on it, so a module of Obrys sits directly under the host and not under `neuro-semantic/`. The scheme and the character that ends a namespace follow LATTICE, which uses `https` and `#`.
+
+| Module | Holds | Namespace | Prefix |
+|---|---|---|---|
+| `governance` | governing instruments and their clauses | `https://www.nebularis.org/governance#` | `govn` |
+| `estate` | an enterprise's data as it bears on architecture | `https://www.nebularis.org/it-asset-management#` | `itam` |
+
+A term is written as, for example, `https://www.nebularis.org/governance#Standard`. The function of OB-KDR-006 keeps its IRI until the maintainer says whether it moves as well.
