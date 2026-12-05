@@ -222,5 +222,71 @@ A skill whose required value Obrys cannot honestly give is a sign the skill does
 
 - A Skills table in `AGENTS.md`, as LATTICE has, generated from the composed skills' descriptions.
 - The additions from step 7, drafted for your review.
-- A review of LATTICE's own additions for text that is general and belongs in a domain, so both projects get it. This is LATTICE's and the domains' work, proposed there.
+- The handover below, on moving what is general in LATTICE's skills into the domains.
 - The pin of the read moves with `lattice.pin` in OB-3. A new pin lapses the review, so `vyd reads review lattice` is run again then.
+
+## Handover: move what is general in LATTICE's skills into the domains
+
+For the maintainer and for the agents working in LATTICE and in the domains. Agreed in principle by the maintainer on 2026-12-05. It is not part of OB-2c and does not block it.
+
+### Why
+
+LATTICE's fifteen skills are composed from five domains plus LATTICE's own text, which is of two sorts: additions by heading under `.vyvid/skills/<domain>/`, and two skills wholly its own under `.vyvid/own/`. Some of that text was written in LATTICE because LATTICE met the problem first, and it would hold for any project. While it stays in LATTICE, Obrys gets it only by copying, which is the duplication the domains exist to prevent.
+
+### What was found, and how far it can be trusted
+
+An inventory on 2026-12-05 read the headings of each skill at LATTICE's `main`, not the text under them, so every row is a candidate and none is a finding.
+
+| LATTICE source | Lines | Candidate for a domain | Likely stays in LATTICE |
+|---|---|---|---|
+| `.vyvid/skills/tools/mise.md` | 73 | Which checks a change needs, A running process and the build, Git hooks, where each states a rule and not LATTICE's task names | Finding paths, which is the repository catalogue's |
+| `.vyvid/skills/lifecycle/lifecycle.md` | 69 | what is said about a roadmap attended at each handoff | LATTICE's sections and standards by number |
+| `.vyvid/skills/lifecycle/publication-hygiene.md` | 46 | Sources and examples, Delivery identifiers stay in working documents, A decision is named in one section | what cites LATTICE's decisions |
+| `.vyvid/skills/python/testing.md` | 41 | Lessons from a large suite, where a lesson is about pytest and not one suite | what names LATTICE's suites |
+| `.vyvid/skills/lifecycle/design.md` | 39 | Standards for a design, Standards for structure, where a standard is general | LATTICE is a framework |
+| `.vyvid/skills/triple-stores/probing.md` | 31 | Tests that run SPARQL on an engine | LATTICE's harness and engine list |
+| `.vyvid/skills/triple-stores/shacl-testing.md` | 27 | to be read | |
+| `.vyvid/skills/lifecycle/branching.md` | 24 | to be read | The hooks |
+| `.vyvid/skills/rdf-modelling/ontology-modelling.md` | 23 | Designing for the runtime, the rule that a term written at run time is weighed for its history, storage, read cost and contention | |
+| `.vyvid/skills/triple-stores/query-writing.md` | 13 | to be read | |
+| the four under 10 lines, in `tools` | 22 | to be read | |
+| `.vyvid/own/ontology-authoring/SKILL.md` | 40 | writing a literate specification and extracting it, which Obrys now does with LATTICE's extractor | the substrate's release and LATTICE's version tasks |
+| `.vyvid/own/architecture/SKILL.md` | 60 | none expected | LATTICE's layers and principles, which Obrys takes through its read |
+
+The inventory also saw a heading written twice in four addition files, in `tools/mise.md`, `triple-stores/probing.md` and `lifecycle/design.md`. It may be intended. It is worth a look in the same pass.
+
+### The test for each passage
+
+A passage moves to a domain when all three hold.
+
+1. It would be true in a project that has never heard of LATTICE, with any project-specific word replaced by a placeholder the domain already has or can take.
+2. It states a rule or a method. A path, a task name, a register number or a suite's name is a value, and stays in the project as a value or an addition.
+3. It is not private, and moving it tells a reader nothing about one machine, network or person.
+
+A passage that is general to projects built on LATTICE, and not to any project, stays LATTICE's own and reaches Obrys through the read.
+
+### Steps
+
+| # | Step | Who |
+|---|---|---|
+| 1 | Read each addition file and the two own skills in full, and mark each passage as moves, stays, or split, by the test above. Report as a table for review, changing nothing | a LATTICE agent |
+| 2 | Review the table. Decide the splits and any passage where the test is unclear | the maintainer |
+| 3 | For each passage that moves, write it into the domain's skill in the domain's own words, with a placeholder where LATTICE had a name, and add the placeholder's default to the domain | the agent working in that domain |
+| 4 | Review each domain's change, tag the domain, and raise its trust on your machine | the maintainer |
+| 5 | In LATTICE, remove the moved passage from the addition, supply any new value in `[project.skill_values]`, run `vyd install --project`, and show that `vyd check skills` passes with the old skill given as `--from`, so every line of the old text has a home | a LATTICE agent, on a branch, as a slice of the plan that owns the skills |
+| 6 | In Obrys, supply the new values, compose again, and read what changed | the maintainer, or an agent once the trust steps are done |
+
+Steps 3 to 5 go one domain at a time, so a domain's tag and LATTICE's removal land together and no text is missing or doubled between them.
+
+### What is required of the maintainer
+
+- The decisions in step 2.
+- A review, a tag and a trust for each domain that changes, in step 4. Five domains may change: `lifecycle`, `tools`, `python`, `triple-stores` and `rdf-modelling`.
+- `vyd trust` in LATTICE and in Obrys after each change to a `vyvid.toml`.
+- The go-ahead for each merge in LATTICE.
+
+### Open
+
+- **Can a project leave out one skill of a domain it names?** Obrys wants the `python` domain's knowledge and not its pytest skill. If Вивід has no way to say so, that is a request to the Вивід agent, raised by OB-2c's step 7.
+- **Does a literate-specification skill belong in `rdf-modelling`, or in a domain of its own?** The extractor is LATTICE's tool, so a skill about it is general only to projects that use LATTICE's extractor. Leaning that it stays LATTICE's own and is carried by the read, as OB-2c already does.
+- **Where is this planned in LATTICE?** It needs a slice in the plan that owns the skills there. To be placed by the maintainer.
