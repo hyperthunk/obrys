@@ -42,9 +42,9 @@
 |---|---|---|---|
 | T1 | **Injection into SPARQL.** A value from a request becomes part of a query | generated queries with typed parameters, no concatenation | no test yet states it for the store. Due with the first query that takes a value |
 | T2 | **Injection into a page.** Stored text is rendered as markup | Razor encodes by default, and OB-2's page tests show it | a test for each new kind of field. No content security policy yet |
-| T3 | **A hostile RDF or SPARQL document.** A parser is driven to exhaust memory or time, or to fetch a remote resource | Obrys parses only its own committed files | due before the first import. Limits on size and time, no remote fetch by a parser, `SERVICE` and `LOAD` refused |
+| T3 | **A hostile RDF or SPARQL document.** A parser is driven to exhaust memory or time, or to fetch a remote resource | Obrys parses only its own committed files. The store's one entry point refuses a `SERVICE` and a `LOAD`, each shown by a test | due before the first import. Limits on size and time, and no remote fetch by a parser, which a `FROM` or `USING` of a remote IRI has not been shown not to attempt |
 | T4 | **A costly query.** A request causes an evaluation that holds the process | no request chooses a query | a time and result bound on every evaluation, due with OB-5 |
-| T5 | **A wrong decision from an engine defect** | LATTICE's conformance cases, OB-KDR-006's rewrite and refusal | OB-Q4, the engine's other departures |
+| T5 | **A wrong decision from an engine defect** | LATTICE's conformance cases, and for `ENCODE_FOR_URI` the function of our own, the replacement and the check of OB-KDR-006, which the 262 cases of the spike test | OB-Q4, the engine's other departures |
 | T6 | **A forged or altered standard** | git history and review | no authorisation in the application. Due with the first write path |
 | T7 | **A compromised dependency** | a decision record for each package, lock files, the audit failing the restore, Dependabot updates | Dependabot alerts are off in the repository's settings. A component list for each release, BL-05 |
 | T8 | **A compromised workflow** | least permission, actions pinned by commit, no secret in the workflow | none known |

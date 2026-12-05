@@ -6,6 +6,7 @@ An experiment that answers a question before a decision is made, kept so its evi
 
 - Nothing under `src/` or `tests/` depends on a spike, and no spike is in the solution, so the build and the workflow do not see it.
 - A spike takes none of the repository's build settings or central package versions. It may use a package no decision record covers, since nothing here ships. The audit still applies when it is restored.
+- The 262 cases of the extension function spike now run as tests in `tests/Obrys.Store.Tests`, through the store's one entry point, so that spike's `Cases.cs` is kept as the record of where they came from.
 - A spike is not maintained. When its question is answered and its cases have moved into a test project, the maintainer decides whether it stays.
 
 | Spike | Question | Found |
