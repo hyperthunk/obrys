@@ -1,0 +1,55 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# OB-KDR-007: Eligibility is evaluated at run time, from criteria held as data, by a plan and an evaluator written in F#
+
+**Status:** Proposed, 2026-12-05, for the maintainer's review
+**Date:** 2026-12-05
+**Related:** [OB-KDR-004](OB-KDR-004-lattice-compilers-and-generated-files.md), whose decisions 1 and 3 this record narrows for Eligibility. [OB-KDR-006](OB-KDR-006-dotnetrdf.md), whose decision 2 it replaces. [OB-KDR-005](OB-KDR-005-testing.md)
+
+## Context
+
+Obrys is a deployment of LATTICE. An architect writes a standard in the running application, and its clauses state criteria in LATTICE's Eligibility terms. Those criteria are data that arises while the application runs, and so are the vocabularies they name, which a deployment extends, adapts or replaces. Assets arrive later as RDF, and each criterion is evaluated against them.
+
+OB-KDR-004 has LATTICE's compilers run at design time and their output committed, and OB-KDR-006 has a profile evaluated by that compiled SPARQL. Both assume the criteria are known when the application is built. They are not. LATTICE's compiled query also holds the resolved scheme, the required and excluded concepts and whether the scheme has a hierarchy, so a deployment that binds another scheme needs a new compilation, and LATTICE's compilers are written in Python.
+
+LATTICE intends to generate run-time components, compilers and interpreters alike, for several platforms from its formal definitions. Until it does, Obrys writes the .NET components it needs by hand, in a form the generated ones can replace.
+
+Three spikes inform the choice, each in `spikes/` with its method and results.
+
+- **Property paths.** dotNetRDF 3.5.2 passes 752 of 886 cases of the paths a hierarchy needs. The forms LATTICE's compiled query uses pass on data without cycles. Seven defects surround them, among them `+` omitting the start node on a cycle and `+` with a constant end giving an unbound row that makes `EXISTS` wrong.
+- **The graph API against SPARQL.** A walk of our own over asserted triples, with a visited set and no reasoner, agrees with a hand-written oracle in every closure case. The graph API and the query engine use the same indexes, read from the library's source and measured. The walk is faster in each timing taken, 4 ms against 50 ms for the assets under the root of 2,000 concepts.
+- **The reasoners.** The library's SKOS reasoner keeps one parent for a concept, copies mapping links up a hierarchy and does not end on a cycle. Inference runs once and is never retracted. Nothing in Obrys may rest on them.
+
+A probe of 2026-12-05 ran the nested decision expression of LATTICE's compiled query on the engine, with full IRIs, and it gave the expected decision for each of six candidates. The same expression with prefixed names inside an `EXISTS` makes the engine's parser throw.
+
+## Decision
+
+1. **Eligibility criteria are evaluated at run time from the graph that holds them.** Authoring a criterion, or loading or binding a vocabulary, needs no build, no release and no process outside the application.
+2. **A plan is built in F# from the criteria.** It reads a condition or a profile, resolves the binding of its scheme contract to a scheme for the context and time it is given, refuses a scheme whose walked relation holds a cycle or whose members the walk would leave, and holds the required and excluded concepts, the relation and the strategy. It follows LATTICE's Eligibility and Vocabulary layers and the laws they state, and invents no semantics.
+3. **An evaluator in F# decides from a plan and the facts**, reading the graph through the store and walking a hierarchy in its own code. It gives Permitted, Denied or Undetermined with the evidence it read, and for Undetermined the reason, in the terms LATTICE names. Whether a plan is interpreted on each use or turned once into a function and kept is a matter of speed, decided by measurement, and changes no result.
+4. **The plan and the evaluator sit behind one interface**, stated in types of our own, so that components LATTICE generates can take their place. Nothing outside them knows how a decision was reached.
+5. **One code path.** A page that tries a criterion against a vocabulary and an asset calls the function a real evaluation calls.
+6. **LATTICE's compiled SPARQL is the oracle and not the run-time path.** For fixture profiles the compilers still run at design time from the pinned release, and their output is committed, by OB-KDR-004. Tests require the evaluator to agree with that query on generated graphs, with LATTICE's conformance cases and with the corpus of its reference evaluator. OB-KDR-006's entry point runs the oracle, and stays the only caller of the engine.
+7. **No reasoner.** Obrys references no inference package, and a closure is computed where it is needed.
+8. **A compiler from the plan to SPARQL is not built now.** It may be added over the same plan where a readable or portable form of a criterion is wanted, and it then writes full IRIs and only the path forms the spikes showed correct.
+
+## Consequences
+
+- A second implementation of LATTICE's Eligibility semantics exists until LATTICE generates one. The tests of decision 6 are what keeps the two in agreement, and a disagreement is reported to LATTICE as well as fixed here.
+- OB-KDR-004's "no compiler is ported to .NET" holds for the compilers, and no longer means that nothing of LATTICE's semantics is written in .NET. OB-KDR-006's decision 2 is replaced by decisions 3 and 6.
+- The engine's path defects do not reach a decision. They can still reach the oracle, so a difference between the evaluator and the oracle is read against the recorded defects before either is called wrong.
+- A vocabulary loaded in a deployment never passes through LATTICE's compiler, so the plan's checks of decision 2 are the only ones it meets.
+- The evaluator reads a consistent view of the graph, the union where data lies in several graphs, and takes a snapshot before a change. These rules are tested.
+- The first vertical slice is cut again around the plan and the evaluator.
+
+## Alternatives considered
+
+- **Python inside the .NET process, or a Python worker behind a message broker.** Each reuses the reference compiler unchanged. Each puts a second run time, and the second a broker as well, into every deployment, including one on a laptop.
+- **A compiler in F# that writes SPARQL, as the run-time path.** The artefact matches LATTICE's and can be read. Every decision then rests on the part of the engine where the spikes found the most defects, and the plan must be written either way.
+- **Compilation at design time alone.** Criteria and bound vocabularies would change only with a release of the application.
+
+## Open
+
+- How complete LATTICE's conformance corpus is for hierarchical conditions. Where it is thin, the Python tests of the compiler and the reference evaluator are carried over as data.
+- Which strategies and readings the first plan covers. Leaning the concept conditions with exact, set and hierarchical matching and a question's single candidate, with evidence bindings next.
+- Where the interface of decision 4 lives, in `Obrys.Domain` or a project of its own that a generated component would replace whole.
