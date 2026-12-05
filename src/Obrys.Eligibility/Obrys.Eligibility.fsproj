@@ -4,6 +4,7 @@
   <ItemGroup>
     <Compile Include="Terms.fs" />
     <Compile Include="Decision.fs" />
+    <Compile Include="ResultExpression.fs" />
     <Compile Include="Reader.fs" />
     <Compile Include="Walk.fs" />
     <Compile Include="Plan.fs" />

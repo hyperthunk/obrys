@@ -4,6 +4,7 @@ namespace Obrys.Eligibility
 open System
 open System.Globalization
 open System.Text.RegularExpressions
+open Obrys.Eligibility.ResultExpression
 
 /// How a condition matches its candidate. Exact and set membership both match by equality.
 type internal Strategy =
@@ -91,34 +92,33 @@ module internal Planning =
             |> sequence
             |> Result.map (List.choose id)
 
-        one reader node Names.bindsScheme
-        |> Result.bind (fun scheme ->
-            one reader node Names.hasTemporalScope
-            |> Result.bind (fun period ->
-                match scheme, period with
-                | Some scheme, Some period ->
-                    one reader period Names.validFrom
-                    |> Result.bind (fun start ->
-                        match start with
-                        | None -> Ok None
-                        | Some start ->
-                            instant (fact period Names.validFrom start)
-                            |> Result.bind (fun from ->
-                                one reader period Names.validTo
-                                |> Result.bind (optionalInstant period Names.validTo)
-                                |> Result.bind (fun until ->
-                                    closures ()
-                                    |> Result.map (fun closed ->
-                                        // A closure ends the binding at its instant, the earliest one winning, so a binding is never edited.
-                                        let ends = Option.toList until @ closed
+        result {
+            let! scheme = one reader node Names.bindsScheme
+            let! period = one reader node Names.hasTemporalScope
 
-                                        Some
-                                            { Node = node
-                                              Scheme = scheme
-                                              Scopes = all reader node Names.bindingScope |> Set.ofList
-                                              From = from
-                                              Until = if List.isEmpty ends then None else Some(List.min ends) }))))
-                | _ -> Ok None))
+            match scheme, period with
+            | Some scheme, Some period ->
+                let! start = one reader period Names.validFrom
+
+                match start with
+                | None -> return None
+                | Some start ->
+                    let! from = instant (fact period Names.validFrom start)
+                    let! validTo = one reader period Names.validTo
+                    let! until = optionalInstant period Names.validTo validTo
+                    let! closed = closures ()
+                    // A closure ends the binding at its instant, the earliest one winning, so a binding is never edited.
+                    let ends = Option.toList until @ closed
+
+                    return
+                        Some
+                            { Node = node
+                              Scheme = scheme
+                              Scopes = all reader node Names.bindingScope |> Set.ofList
+                              From = from
+                              Until = if List.isEmpty ends then None else Some(List.min ends) }
+            | _ -> return None
+        }
 
     /// The scheme a contract resolves to for the context, with the fact that names it, or none where its bindings apply at no instant or in no scope and no scheme is bound (Vocabulary README, 5.1). The binding whose scopes are a strict superset of every other applicable binding's wins, and two that remain conflict.
     let private resolve (reader: IGraphReader) (context: ResolutionContext) (contract: Term) : Result<(Term * Fact) option, Refusal> =
@@ -257,34 +257,31 @@ module internal Planning =
 
     /// Builds the plan for a condition, or the refusal that says why none was built.
     let build (reader: IGraphReader) (context: ResolutionContext) (condition: Term) : Result<Plan, Refusal> =
-        strategy reader condition
-        |> Result.bind (fun strategy ->
-            wildcard reader condition
-            |> Result.bind (fun () ->
-                let required = all reader condition Names.requiredConcept
-                let excluded = all reader condition Names.excludedConcept
+        result {
+            let! strategy = strategy reader condition
+            do! wildcard reader condition
+            let required = all reader condition Names.requiredConcept
+            let excluded = all reader condition Names.excludedConcept
 
-                if List.isEmpty required && List.isEmpty excluded then
-                    Error(NoConcepts condition)
-                else
-                    let walked =
-                        if strategy = Hierarchical then
-                            relation reader condition
-                        else
-                            Ok Names.broader
+            if List.isEmpty required && List.isEmpty excluded then
+                return! Error(NoConcepts condition)
+            else
+                let! relation =
+                    if strategy = Hierarchical then
+                        relation reader condition
+                    else
+                        Ok Names.broader
 
-                    walked
-                    |> Result.bind (fun relation ->
-                        let needed = strategy = Hierarchical || List.isEmpty required
+                let needed = strategy = Hierarchical || List.isEmpty required
+                let! read = if needed then scheme reader context condition relation else Ok NotNeeded
+                let! negation = negation reader condition
 
-                        (if needed then scheme reader context condition relation else Ok NotNeeded)
-                        |> Result.bind (fun read ->
-                            negation reader condition
-                            |> Result.map (fun negation ->
-                                { Condition = condition
-                                  Strategy = strategy
-                                  Relation = relation
-                                  Required = required
-                                  Excluded = excluded
-                                  Scheme = read
-                                  Negation = negation })))))
+                return
+                    { Condition = condition
+                      Strategy = strategy
+                      Relation = relation
+                      Required = required
+                      Excluded = excluded
+                      Scheme = read
+                      Negation = negation }
+        }
