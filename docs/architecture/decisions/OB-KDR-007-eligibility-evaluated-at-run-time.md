@@ -16,7 +16,7 @@ LATTICE intends to generate run-time components, compilers and interpreters alik
 
 Three spikes inform the choice, each in `spikes/` with its method and results.
 
-- **Property paths.** dotNetRDF 3.5.2 passes 752 of 886 cases of the paths a hierarchy needs. The forms LATTICE's compiled query uses pass on data without cycles. Seven defects surround them, among them `+` omitting the start node on a cycle and `+` with a constant end giving an unbound row that makes `EXISTS` wrong.
+- **Property paths.** dotNetRDF 3.5.2 passes 737 of 886 cases of the paths a hierarchy needs, with a comparison that tells no row from one row with nothing bound ([the spike](../../../spikes/property-paths-skos-hierarchy/README.md)). The forms LATTICE's compiled query uses pass on data without cycles. Eight defects surround them, among them `+` omitting the start node on a cycle, `+` with a constant end giving an unbound row that makes `EXISTS` wrong, and `EXISTS` answering wrongly for a solution that leaves its variable unbound. The compiled query reaches each `EXISTS` only with one candidate, so we expect the last not to change a decision.
 - **The graph API against SPARQL.** A walk of our own over asserted triples, with a visited set and no reasoner, agrees with a hand-written oracle in every closure case. The graph API and the query engine use the same indexes, read from the library's source and measured. The walk is faster in each timing taken, 4 ms against 50 ms for the assets under the root of 2,000 concepts.
 - **The reasoners.** The library's SKOS reasoner keeps one parent for a concept, copies mapping links up a hierarchy and does not end on a cycle. Inference runs once and is never retracted. Nothing in Obrys may rest on them.
 

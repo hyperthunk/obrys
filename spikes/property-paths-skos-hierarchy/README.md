@@ -2,7 +2,7 @@
 
 # Spike: SPARQL 1.1 property paths over a SKOS hierarchy on dotNetRDF
 
-**Run:** 2026-12-05, dotNetRdf.Core 3.5.2 (Leviathan, in memory), .NET SDK 10.0.404, Linux. Written by an agent.
+**Run:** 2026-12-05, dotNetRdf.Core 3.5.2 (Leviathan, in memory), .NET SDK 10.0.404, first on Linux and again on macOS with a strict comparison of rows. Written by an agent.
 **For:** [OB-KDR-006](../../docs/architecture/decisions/OB-KDR-006-dotnetrdf.md), whose decision 7 has us read the engine's departures from SPARQL 1.1 before a compiled query runs on it.
 
 ## Question
@@ -17,7 +17,7 @@ Does the Leviathan engine in `dotNetRdf.Core` 3.5.2 evaluate the SPARQL 1.1 prop
 | `Oracle.cs` | the expected relation of each path form, as hand-written closure tables checked against a breadth-first walk of the edge lists in a self test |
 | `Cases.cs` | the matrix of path forms by position, and the hand-written cases with their own expected rows |
 | `Engine.cs` | parsing, running with a time limit, the four modes, the read-back of printed queries |
-| `Repro.cs` | the minimal reproduction of each defect, with the rewrites tried |
+| `Repro.cs` | the minimal reproduction of each defect, with the rewrites tried, and the forms LATTICE's compiled query uses (L1) |
 | `Size.cs` | the generated tree of about 2,000 concepts and 5,000 assets |
 | `Program.cs` | the harness and the report. It also writes `results.txt`, which git ignores |
 
@@ -49,11 +49,23 @@ The positions are both ends variables (`vv`), the start bound by `VALUES`, a con
 
 Every case runs in four modes, all on a `LeviathanQueryProcessor` or `LeviathanUpdateProcessor` given the parsed object. `default` is the parser and the processor as they come. `no-query-opt` sets the parser's `QueryOptimisation` to false, `no-algebra-opt` sets the processor's `AlgebraOptimisation` to false and `both-off` does both. The verdict of a case is its `default` result. The other three are compared with it. Each case also runs once more from the text of `ToString()` of its parsed object, to see whether the printed text reads back to the same result. A case that does not return in 4 seconds is a FAIL, and the harness shows that it does this with a function that sleeps. No case timed out.
 
+Two results are equal where they have the same number of rows and, row by row, the same variables bound to the same terms, in order where the case says so and as a multiset otherwise. `Outcome.Key` leads with the number of rows and prefixes each row with its length, so no row, one row with nothing bound and two such rows are three results, and a row names the variables it binds, so an unbound variable is not one bound to the empty string. A self test shows each of these before the cases run. The first run joined the rows with ` | `, which gave no row and one row with nothing bound the same key. The harness keeps that key, `LooseKey`, only to report which verdicts the strict one changed. A stricter comparison cannot move a case from FAIL to PASS, so the report counts such moves as faults in the comparison.
+
 ## Result
 
-886 cases, 770 in the matrix and 116 written by hand. The `default` mode passes 752 and fails 134. `no-query-opt` passes 756, `no-algebra-opt` 753 and `both-off` 759. 13 cases give a different result in another mode and 6 print to a text that reads back to another result. A self test first checks the hand-written tables against a walk of the edge lists, the triple counts of the three datasets, and the time limit.
+886 cases, 770 in the matrix and 116 written by hand. The `default` mode passes 737 and fails 149. `no-query-opt` passes 741, `no-algebra-opt` 738 and `both-off` 744. 13 cases give a different result in another mode and 6 print to a text that reads back to another result. A self test first checks the hand-written tables against a walk of the edge lists, the triple counts of the three datasets, the comparison of results and the time limit.
 
-Every one of the 134 failures is explained by one of the defects D1 to D6 below, which we checked by reading each diff and not only by counting. The hang guard was never needed, and the cycle and the self-loop terminate in every case.
+The first run passed 752, 756, 753 and 759, with a comparison that could not tell no row from one row with nothing bound. The strict comparison changed the verdict of 15 cases, each from PASS to FAIL in all four modes, and moved none from FAIL to PASS.
+
+| Cases | Engine | Expected | Defect |
+|---|---|---|---|
+| F2 `o-const/Postgres`, `o-const/a09`, `o-const/Nowhere` | one row with nothing bound | no row | N1 |
+| F2 `both/CycA-CycA`, `both/Self-Self` | no row | one empty solution | D1, already failing in the `ask` and `count` cases of the same pairs |
+| F9 `both` for the ten pairs with no triple between them | one empty solution | no row | D2, already failing in the `ask` cases of the same pairs |
+
+No expected value was changed. A `both` case states its rows as a list of n empty rows, where n is the multiplicity the oracle gives the pair, and a hand-written case lists its rows the same way, so every expectation already told no solution from one empty solution. The ambiguity lay in the comparison alone.
+
+Every one of the 149 failures is explained by one of the defects D1 to D6 or by N1 below, which we checked by reading each diff and not only by counting. The hang guard was never needed, and the cycle and the self-loop terminate in every case.
 
 ### Path forms by position, `default` mode
 
@@ -62,18 +74,18 @@ Each cell is the number of cases that pass out of the number run. `count` is `SE
 | form | path | vv | values | s-const | o-const | both | count | ask | zero | join-s-early | join-s-late | join-e-early | join-e-late | update | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | F1 | `skos:broader*` | PASS 1/1 | FAIL 0/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 2/10 | PASS 10/10 | FAIL 9/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | FAIL 60/70 |
-| F2 | `skos:broader+` | FAIL 0/1 | FAIL 0/1 | FAIL 11/12 | FAIL 6/7 | PASS 10/10 | FAIL 4/10 | FAIL 8/10 | PASS 10/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 3/5 | FAIL 52/70 |
+| F2 | `skos:broader+` | FAIL 0/1 | FAIL 0/1 | FAIL 11/12 | FAIL 4/7 | FAIL 8/10 | FAIL 4/10 | FAIL 8/10 | FAIL 9/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 3/5 | FAIL 47/70 |
 | F3 | `skos:broader?` | PASS 1/1 | FAIL 0/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 5/10 | PASS 10/10 | FAIL 9/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | PASS 5/5 | FAIL 59/70 |
 | F4 | `^skos:narrower` | PASS 1/1 | PASS 1/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | PASS 70/70 |
 | F5 | `(skos:broader\|^skos:narrower)*` | PASS 1/1 | FAIL 0/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 2/10 | PASS 10/10 | FAIL 9/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | FAIL 60/70 |
 | F6 | `skos:broader/skos:broader` | PASS 1/1 | PASS 1/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | PASS 70/70 |
 | F7 | `(skos:broader\|skos:broadMatch\|skos:exactMatch)*` | PASS 1/1 | FAIL 0/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 2/10 | PASS 10/10 | FAIL 9/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | FAIL 60/70 |
 | F8 | `^skos:broader*` | PASS 1/1 | FAIL 0/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 4/10 | PASS 10/10 | FAIL 9/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | FAIL 62/70 |
-| F9 | `!(rdf:type)` | PASS 1/1 | PASS 1/1 | FAIL 0/12 | FAIL 0/7 | PASS 10/10 | FAIL 8/10 | FAIL 2/10 | FAIL 4/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 1/5 | FAIL 27/70 |
+| F9 | `!(rdf:type)` | PASS 1/1 | PASS 1/1 | FAIL 0/12 | FAIL 0/7 | FAIL 2/10 | FAIL 8/10 | FAIL 2/10 | FAIL 2/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 1/5 | FAIL 17/70 |
 | F10 | `ex:type/skos:broader*` | PASS 1/1 | PASS 1/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | PASS 70/70 |
 | F11 | `(skos:broader\|^skos:narrower)` | PASS 1/1 | PASS 1/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 8/10 | PASS 10/10 | PASS 10/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | PASS 5/5 | FAIL 64/70 |
 
-The `zero` column of F1, F3, F5, F7 and F8 fails 1 of 10 for one case, `count/Nowhere-Nowhere`. The pattern holds by the zero-length match of `ex:Nowhere` with itself, which is one solution with nothing bound, and the engine counts it as 0 (D4). F9 fails 6 of 10 in `zero`, the constant-start and constant-end cases with `ex:Nowhere`, two ASKs and two updates, all of the shape of D2.
+The `zero` column of F1, F3, F5, F7 and F8 fails 1 of 10 for one case, `count/Nowhere-Nowhere`. The pattern holds by the zero-length match of `ex:Nowhere` with itself, which is one solution with nothing bound, and the engine counts it as 0 (D4). F2 fails 1 of 10 in `zero`, `o-const/Nowhere` (N1). F9 fails 8 of 10, the constant-start and constant-end cases with `ex:Nowhere`, two `SELECT *` and two `ASK` with both ends constants, and two updates, all of the shape of D2.
 
 The `count` column passes for F4, F6 and F10 for two different reasons. For F4 no pair of the ten holds, since the only `skos:narrower` edges are `Technology` to `Database` and `DiaTop` to `DiaLeft`, so every expected count is 0 and D4 is not exercised. For F6 and F10 some pairs hold (`Self-Self` and `DiaBottom-DiaTop` for F6, `a09-Technology` for F10) and the count is still right. The cause is not shown by the output. We suppose that a sequence leaves a variable of the engine's own bound, so the solution is not empty, which `empty/count-seq-diamond` is consistent with, and we did not read the engine's algebra for it.
 
@@ -81,7 +93,7 @@ The `count` column passes for F4, F6 and F10 for two different reasons. For F4 n
 |---|---|
 | pass in every position | F4, F6, F10 |
 | pass but for `count` (D4) and `VALUES` (D3) | F1, F5, F7, F8 |
-| fail with a cause of their own | F2 (D1), F3 and F11 (D5), F9 (D2 and the join form of it) |
+| fail with a cause of their own | F2 (D1 and N1), F3 and F11 (D5), F9 (D2 and the join form of it) |
 
 The other cases, by group.
 
@@ -116,9 +128,10 @@ SELECT ?o WHERE { ex:s skos:broader+ ?o }            expected ex:s             e
 ASK { ex:s skos:broader+ ex:s }                      expected true             engine false
 SELECT ?s WHERE { ?s skos:broader+ ?s }              expected ex:a, ex:b, ex:s engine ex:s
 SELECT ?o WHERE { ex:a (skos:broader/skos:broader)+ ?o }  expected ex:a        engine no row
+SELECT * WHERE { ex:s skos:broader+ ex:s }           expected one empty solution  engine no row
 ```
 
-Rewrite. `SELECT DISTINCT ?o WHERE { ex:a skos:broader/skos:broader* ?o }`, one step and then `*`, gave the expected rows in all four queries and in the ASK. The DISTINCT is needed because `/` keeps duplicates. `*` itself is correct, so a plain `*` is the choice where the start node may be in the answer.
+Rewrite. `SELECT DISTINCT ?o WHERE { ex:a skos:broader/skos:broader* ?o }`, one step and then `*`, gave the expected rows in all four queries, in the ASK and with both ends constants (D1.R5). The DISTINCT is needed because `/` keeps duplicates. `*` itself is correct, so a plain `*` is the choice where the start node may be in the answer.
 
 ### D2. a negated property set ignores a constant at either end
 
@@ -133,7 +146,9 @@ ASK { ex:a !(ex:q) ex:d }                expected false       engine true
 
 The same form multiplies the rows when it follows a pattern that binds its start. `?x ex:r ?s . ?s !(ex:q) ?o` (D2.5) gives each of two rows twice with the parser's optimisation off (`no-query-opt` and `both-off`) and the right rows in `default` and `no-algebra-opt`. That does not make `default` safe. In the matrix F9 fails in every join position in `default`, for example 223 rows where 79 are right for `join-start-early`, and D2.5 passes there only because of the names of its variables. On the same data, outside the spike, `?a ex:r ?s . ?s !(ex:q) ?o` and `?x ex:r ?s . ?s !(ex:q) ?y` give each row twice in `default`, and `?x ex:r ?t . ?t !(ex:q) ?o` does not. We did not find why the names matter. The D2.5 text should be read as a reproduction of the optimisation-off case alone.
 
-Rewrites that pass. Filter after the path, `?s !(ex:q) ?o . FILTER(?s = ex:a)`. `VALUES ?s { ex:a } ?s !(ex:q) ?o`. A variable predicate, `ex:a ?p ?o . FILTER(?p != ex:q)`.
+With both ends constants the engine gives one empty solution whenever some triple has a predicate outside the set, whether or not that triple joins the two constants. `SELECT * WHERE { ex:a !(ex:q) ex:d }` gives one empty solution where none is due (D2.8). `ex:a !(ex:q) ex:b`, which holds, gives one (D2.9), and `ex:a !(ex:p|ex:q|ex:r) ex:b`, whose set excludes every predicate in the data, gives none (D2.10). This is what the ten F9 `both` cases show, and the constants are ignored as in the other positions.
+
+Rewrites that pass. Filter after the path, `?s !(ex:q) ?o . FILTER(?s = ex:a)`. `VALUES ?s { ex:a } ?s !(ex:q) ?o`. A variable predicate, `ex:a ?p ?o . FILTER(?p != ex:q)`, which with both ends constants is `ex:a ?p ex:d . FILTER(?p != ex:q)` and is right as `SELECT *` and as `ASK` (D2.R4, D2.R5).
 
 ### D3. a `VALUES` term that is not in the graph gets a zero-length row
 
@@ -226,9 +241,55 @@ The `UNION` form with `FILTER EXISTS` and `FILTER NOT EXISTS` avoids it, and pas
 
 The other forms of the matrix, `*`, `+`, `?`, `^`, `/`, `|` between steps, a group of alternatives under `*`, `!(p)` and a sequence of two paths survive both printers, with the same rows after the read-back and the same text when printed twice.
 
-### N1. one unbound row for `+` with a constant end, which these cases did not see
+### N1. `+` with a constant end, or `^p+` with a constant start, gives one row with nothing bound when nothing matches
 
-The graph API spike found that `+` with a constant end, or `^p+` with a constant start, returns one row with the variable unbound when nothing matches, and that `FILTER EXISTS` and `FILTER NOT EXISTS` over it are wrong ([graph-api-versus-sparql](../graph-api-versus-sparql/README.md)). It reproduces on a small graph outside this spike (`ex:a ex:p ex:b . ex:b ex:p ex:c`, with `?o ex:p+ ex:a`, `?o ex:p+ ex:z` and `ex:a ^ex:p+ ?o` each giving one row with nothing bound). This spike's cases missed it. The harness compares each result by a key of its rows joined with ` | ` (`Outcome.Key`), and one row with nothing bound prints as an empty string, which is the key of no row at all. A case that expects no row therefore passes when the engine gives one unbound row, and we did not check on the spike's own data whether the F2 constant-end cases receive one. The same blindness means that the `both` cases cannot tell no solution from one solution with nothing bound. A comparison by the number of rows as well as the key would have found N1. We did not re-run the matrix with that change.
+Section 18.4 gives `?s ex:p+ ex:a` no solution when nothing leads to `ex:a`. The engine gives one row with `?s` unbound, in all four modes. The graph API spike found it first ([graph-api-versus-sparql](../graph-api-versus-sparql/README.md)), and it is TSD-112 in the `triple-stores` domain. Our first run missed it because its comparison gave no row and one row with nothing bound the same key. With the strict comparison it accounts for three cases of the matrix, F2 `o-const/Postgres`, `o-const/a09` and `o-const/Nowhere`. The other F2 constant ends have rows to return and are right, apart from `o-const/CycA` (D1).
+
+```
+ex:a ex:p ex:b . ex:b ex:p ex:c .
+SELECT ?s WHERE { ?s ex:p+ ex:a }     expected no row    engine one row, ?s unbound
+SELECT ?s WHERE { ?s ex:p+ ex:z }     expected no row    engine one row, ?s unbound
+SELECT ?o WHERE { ex:a ^ex:p+ ?o }    expected no row    engine one row, ?o unbound
+ASK { ?s ex:p+ ex:a }                 expected false     engine true
+```
+
+Where something matches, `?s ex:p+ ex:c`, and with a constant start, `ex:a ex:p+ ?o`, the rows are right. On this data `SELECT ?x WHERE { VALUES ?x { ex:q } FILTER NOT EXISTS { ?s ex:p+ ex:a } }` (N1.5) and `FILTER EXISTS { ?s ex:p+ ?x }` with `?x` bound outside (N1.6) give the right rows, where TSD-112 records `ASK { FILTER NOT EXISTS { ?o skos:broader+ ex:a } }` as wrong. We did not find what separates the two.
+
+Rewrites that pass. One step and then `*` with `DISTINCT`, `?s ex:p/ex:p* ex:a`, also inside `FILTER EXISTS` (N1.R1, N1.R3). A variable end and a filter, `?s ex:p+ ?o . FILTER(?o = ex:a)` (N1.R2).
+
+### N2. `EXISTS` gives the wrong answer for a solution that leaves one of its variables unbound, and the answer depends on the other solutions
+
+Section 18.6 substitutes each solution into the pattern of `EXISTS` on its own, so a variable the solution leaves unbound stays a variable and may match any term. Not about paths. We found it while checking LATTICE's forms (L1), where an asset with no type gave "no" and then "yes" once another asset typed `ex:top` was added to the data.
+
+```
+ex:y a ex:Asset . ex:y ex:type ex:o . ex:z a ex:Asset . ex:x a ex:Asset . ex:x ex:type ex:o2 . ex:o ex:p ex:o2 .
+SELECT ?a ?r WHERE { ?a a ex:Asset FILTER(?a != ex:x) OPTIONAL { ?a ex:type ?t } BIND(IF(EXISTS { ?u ex:p ?t }, "yes", "no") AS ?r) }
+    expected (y,"no") (z,"yes")                  engine (y,"no") (z,"no")
+the same without FILTER(?a != ex:x)
+    expected (y,"no") (z,"yes") (x,"yes")        engine as expected
+SELECT ?a WHERE { ?a a ex:Asset FILTER(?a != ex:x) OPTIONAL { ?a ex:type ?t } FILTER EXISTS { ?u ex:p ?t } }
+    expected z                                   engine no row
+```
+
+`ex:z` leaves `?t` unbound and the only `ex:p` triple ends at `ex:o2`. The answer for `ex:z` is wrong when no other row binds `?t` to `ex:o2` and right when `ex:x` does. Our hypothesis, which fits every case we ran, is that the engine matches the unbound variable only against the values the other solutions give it. We did not read the source. The rows that bind the variable got the right answer in every case. In a `BIND` it shows in `default` and `no-algebra-opt`, and `no-query-opt` leaves the `BIND` unbound (D8). `FILTER EXISTS` at the level of the pattern is wrong in all four modes. A reduction that gives the rows by `VALUES` shows nothing, since a `BIND` after a `VALUES` block does not see its variables on this engine (TSD-85). TSD-88 and TSD-89 concern a `BIND` over an unbound variable and not `EXISTS`, so we took N2 as new and recorded it as TSD-123 in the `triple-stores` domain.
+
+Rewrite that passes in `default`. A guard that keeps an unbound solution from the `EXISTS`, `IF(!BOUND(?t), "u", IF(EXISTS { ?u ex:p ?t }, "yes", "no"))` (N2.R1).
+
+### L1. the forms LATTICE's compiled eligibility query uses
+
+LATTICE's SPARQL backend (`tools/mork_compilers`, at the commit `vyvid.toml` pins) writes a hierarchical decision as `EXISTS { ?candidate <rel>* ?target . FILTER (?target IN (...)) }` for a concept at or below a listed one and `EXISTS { ?target <rel>+ ?candidate . FILTER (?target IN (...)) }` for one above, nested in `IF` within `BIND`, with `?candidate` taken by `SAMPLE` in a sub-select. Each such `EXISTS` sits in the branch of `IF(?candidates != 1, ...)` or `IF(?candidates = 0, ...)` that runs with one candidate, so a solution that leaves the candidate unbound takes the other branch. N2, which as far as we saw harms only that solution, therefore does not change a decision. `Repro.cs` runs these forms on small data with an unbound row, a cycle and a node nothing leads to. An IRI in an expression inside these `EXISTS` is written in full, as the compiler writes it.
+
+| Case | Form | Result |
+|---|---|---|
+| L1.1 | `?t <p>+ ?u FILTER(?u IN (...))` in `IF(EXISTS ...)` in `BIND`, after an `OPTIONAL` | right in `default`, `no-algebra-opt` and `both-off`. `no-query-opt` leaves the `BIND` unbound (D8) |
+| L1.2 | the same with `*` | as L1.1 |
+| L1.3 | `?u <p>+ ?t FILTER(?u IN (...))`, the form for above | wrong for an asset typed by a node on a cycle (D1) and for an asset with no type (N2), in all four modes |
+| L1.9 | L1.3 behind a `BOUND` guard, on no cycle | as L1.1 |
+| L1.4, L1.5 | a sequence of a forward and an inverse step in `FILTER EXISTS` | right in all four modes |
+| L1.6, L1.7 | `a/rdfs:subClassOf*`, and a type and then the class hierarchy | right in all four modes |
+| L1.8 | `FILTER(EXISTS { ... })` with a prefixed name in the `FILTER` inside it | the parser throws `NullReferenceException`, as it does in a `BIND` (TSD-122) |
+
+In the matrix no verdict changed for the forms these rest on. F6 and F10 pass in every position, F1 in every position but `count` (D4) and `values` (D3), and F2 with both ends variables and in the join positions fails as before, on D1. So for the oracle the form for below is right on this evidence, and the form for above is wrong where the walked relation has a cycle (D1).
 
 ## Differences between modes
 
@@ -270,11 +331,12 @@ The constant at the object end costs about 16 to 54 ms whatever the subtree, whi
 
 The run passes its checks when it prints all of these.
 
-- `self test passed`, with the three dataset counts and the timeout guard.
-- `mode default PASS 752 of 886`, with the 134 failures all within D1 to D6 as listed above, and no line reporting a timeout.
+- `self test passed`, with the three dataset counts, the comparison and the timeout guard.
+- `mode default PASS 737 of 886`, with the 149 failures all within D1 to D6 and N1 as listed above, and no line reporting a timeout.
+- `cases with a changed verdict in any mode: 15. moves from FAIL to PASS, which would be a fault in the change: 0`.
 - the path forms table with F4, F6 and F10 passing in every position.
-- in the reproductions, each defect query FAIL and each rewrite marked R PASS. D6.6 and D6.7 are marked as staying wrong, and the controls D2.4 and D3.3 PASS.
+- in the reproductions, each defect query FAIL and each rewrite marked R PASS, but N2.R1, which fails in `no-query-opt` alone (D8). D6.6 and D6.7 are marked as staying wrong. The controls D2.4, D2.9, D2.10, D3.3, N1.5 to N1.8 and L1.4 to L1.7 PASS. L1.1, L1.2 and L1.9 fail in `no-query-opt` alone (D8), and L1.3 and L1.8 fail as the table above says.
 - `size checks: 34 PASS, 0 FAIL`.
 - `DONE` as the last line.
 
-Run again from the repository root on 2026-12-05 with those totals. The spike is not maintained. Once the maintainer decides what Obrys does about D1 to D6, the cases that matter can move to `tests/Obrys.Store.Tests` as the extension function spike's did.
+Run again from the repository root on 2026-12-05 with those totals, after the comparison was made strict. The spike is not maintained. Once the maintainer decides what Obrys does about D1 to D6, N1 and N2, the cases that matter can move to `tests/Obrys.Store.Tests` as the extension function spike's did.

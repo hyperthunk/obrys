@@ -16,10 +16,20 @@ sealed class Outcome
     public bool? Ask;
     public List<string> Upd;
     public string Printed;
+    /// <summary>
+    /// Two outcomes are equal where their keys are. A row is length-prefixed and the count of rows leads, so no row, one row
+    /// with nothing bound and two such rows give three different keys. A row lists its bound variables by name, so an unbound
+    /// variable is distinct from one bound to any term, the empty string among them.
+    /// </summary>
     public string Key(bool ordered) =>
         Err != null ? "ERR " + Err :
         Ask != null ? "ASK " + (Ask.Value ? "true" : "false") :
         Upd != null ? "UPD " + string.Join(" | ", Upd.OrderBy(x => x, StringComparer.Ordinal)) :
+        "ROWS " + Rows.Count + " " + string.Concat((ordered ? Rows : (IEnumerable<string>)Rows.OrderBy(x => x, StringComparer.Ordinal)).Select(r => r.Length + ":" + r + ";"));
+
+    /// <summary>The key of the first run, which joined the rows and so gave no row and one empty row the same key. Kept only to report which verdicts the strict key changed.</summary>
+    public string LooseKey(bool ordered) =>
+        Rows == null || Err != null ? Key(ordered) :
         "ROWS " + string.Join(" | ", ordered ? Rows : Rows.OrderBy(x => x, StringComparer.Ordinal));
 }
 
@@ -107,6 +117,30 @@ static class Engine
     {
         var (_, err) = Guarded<int>(() => { Thread.Sleep(10000); return 0; }, 300);
         return err;
+    }
+
+    /// <summary>Shows that the comparison tells no row from one row with nothing bound, from two such rows, and a row with a variable unbound from one where it is bound to the empty string. Returns what it got wrong.</summary>
+    public static List<string> ComparisonSelfTest()
+    {
+        var bad = new List<string>();
+        Outcome Of(params string[] rows) => new() { Rows = rows.ToList() };
+        var pairs = new (string what, Outcome a, Outcome b)[]
+        {
+            ("no row against one row with nothing bound", Of(), Of("")),
+            ("one row with nothing bound against two", Of(""), Of("", "")),
+            ("a variable unbound against bound to the empty string", Of(Row(("a", "ex:x"))), Of(Row(("a", "ex:x"), ("b", "\"\"")))),
+            ("one row against the same row twice", Of(Row(("a", "ex:x"))), Of(Row(("a", "ex:x")), Row(("a", "ex:x")))),
+        };
+        foreach (var (what, a, b) in pairs)
+            foreach (var ordered in new[] { false, true })
+                if (a.Key(ordered) == b.Key(ordered)) bad.Add($"{what}{(ordered ? ", ordered" : "")}");
+        // and the loose key of the first run did not tell the first pair apart, which is why its verdicts are reported
+        if (Of().LooseKey(false) != Of("").LooseKey(false)) bad.Add("the loose key is not the key of the first run");
+        // order is kept where the case says so, and ignored otherwise
+        var x = Of(Row(("a", "ex:x")), Row(("a", "ex:y"))); var y = Of(Row(("a", "ex:y")), Row(("a", "ex:x")));
+        if (x.Key(false) != y.Key(false)) bad.Add("unordered rows in another order");
+        if (x.Key(true) == y.Key(true)) bad.Add("ordered rows in another order");
+        return bad;
     }
 
     static string First(string m) { m = m.Replace('\n', ' ').Replace('\r', ' '); return m.Length > 160 ? m[..160] : m; }

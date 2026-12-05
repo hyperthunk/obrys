@@ -18,6 +18,7 @@ sealed class Result
     public Case C;
     public Outcome[] O;
     public bool[] Pass;
+    public bool[] LoosePass;   // the verdict under the key of the first run, to report what the strict key changed
     public string Diff;
     public string RtNote;   // null when the printed query read back gave the same result
     public bool Rt = true;
@@ -46,7 +47,7 @@ static class Program
         var h = got.GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         var missing = w.SelectMany(kv => Enumerable.Repeat(kv.Key, Math.Max(0, kv.Value - h.GetValueOrDefault(kv.Key)))).ToList();
         var extra = h.SelectMany(kv => Enumerable.Repeat(kv.Key, Math.Max(0, kv.Value - w.GetValueOrDefault(kv.Key)))).ToList();
-        string Few(List<string> l) => l.Count + (l.Count == 0 ? "" : " [" + string.Join(" | ", l.Take(6)) + (l.Count > 6 ? " ..." : "") + "]");
+        string Few(List<string> l) => l.Count + (l.Count == 0 ? "" : " [" + string.Join(" | ", l.Take(6).Select(x => x == "" ? "(empty row)" : x)) + (l.Count > 6 ? " ..." : "") + "]");
         return $"expected {want.Count} rows, got {got.Count}. missing {Few(missing)}. unexpected {Few(extra)}";
     }
 
@@ -54,12 +55,13 @@ static class Program
 
     static Result RunCase(Case c)
     {
-        var r = new Result { C = c, O = new Outcome[Modes.Length], Pass = new bool[Modes.Length] };
-        string exp = Expected(c).Key(c.Ordered);
+        var r = new Result { C = c, O = new Outcome[Modes.Length], Pass = new bool[Modes.Length], LoosePass = new bool[Modes.Length] };
+        string exp = Expected(c).Key(c.Ordered), looseExp = Expected(c).LooseKey(c.Ordered);
         for (int i = 0; i < Modes.Length; i++)
         {
             r.O[i] = Exec(c.Kind, c.Sparql, c.Dataset, Modes[i]);
             r.Pass[i] = r.O[i].Key(c.Ordered) == exp;
+            r.LoosePass[i] = r.O[i].LooseKey(c.Ordered) == looseExp;
         }
         var k0 = r.O[0].Key(c.Ordered);
         r.ModesAgree = r.O.All(o => o.Key(c.Ordered) == k0);
@@ -94,6 +96,10 @@ static class Program
             if (!ok) bad.Add(dsName);
             P($"{(ok ? "ok" : "SELFTEST FAIL")} dataset {dsName}: {listed} triples listed, {loaded} loaded, graphs: {string.Join(", ", store.Graphs.Select(g => g.Name == null ? "default" : g.Name.ToString()))}");
         }
+        var cmp = Engine.ComparisonSelfTest();
+        foreach (var b in cmp) P("SELFTEST FAIL comparison: " + b);
+        bad.AddRange(cmp.Select(b => "comparison: " + b));
+        P($"{(cmp.Count == 0 ? "ok" : "SELFTEST FAIL")} comparison: no row, one row with nothing bound and two such rows are three results, and an unbound variable is not the empty string");
         var to = Engine.TimeoutSelfTest();
         if (to == null || !to.StartsWith("TIMEOUT")) bad.Add("timeout guard");
         P($"{(to != null && to.StartsWith("TIMEOUT") ? "ok" : "SELFTEST FAIL")} timeout guard: a function that sleeps 10 s with a 300 ms limit gave \"{to}\"");
@@ -124,6 +130,8 @@ static class Program
         P($"cases whose result differs between modes: {results.Count(r => !r.ModesAgree)}");
         P($"cases whose printed query reads back to another result or is refused: {results.Count(r => !r.Rt)}");
         P();
+        Changed(results);
+        P();
         Table(results);
         P();
         P("== failing cases by form and position, in the default mode ==");
@@ -148,6 +156,18 @@ static class Program
         catch { }
         P("DONE");
         return 0;
+    }
+
+    /// <summary>The verdicts the strict comparison changed, against the key of the first run. A move from FAIL to PASS cannot come from a stricter key, so one is a fault in the change.</summary>
+    static void Changed(List<Result> rs)
+    {
+        P("== verdicts changed by the strict comparison, against the key of the first run ==");
+        for (int i = 0; i < Modes.Length; i++) P($"mode {Modes[i].Name,-15} first run PASS {rs.Count(r => r.LoosePass[i])} of {rs.Count}, now {rs.Count(r => r.Pass[i])}");
+        var changed = rs.Where(r => Enumerable.Range(0, Modes.Length).Any(i => r.Pass[i] != r.LoosePass[i])).ToList();
+        int wrongWay = rs.Sum(r => Enumerable.Range(0, Modes.Length).Count(i => r.Pass[i] && !r.LoosePass[i]));
+        P($"cases with a changed verdict in any mode: {changed.Count}. moves from FAIL to PASS, which would be a fault in the change: {wrongWay}");
+        foreach (var r in changed)
+            P($"CHANGED {r.C.Id}  " + string.Join(", ", Enumerable.Range(0, Modes.Length).Select(i => $"{Modes[i].Name} {(r.LoosePass[i] ? "PASS" : "FAIL")}>{(r.Pass[i] ? "PASS" : "FAIL")}")) + $"  {Trim(OneLine(r.C.Sparql), 110)}");
     }
 
     static string Trim(string s, int n) => s.Length <= n ? s : s[..n] + "...";
