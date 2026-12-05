@@ -6,7 +6,6 @@ module internal Obrys.Store.Replacement
 
 open System
 open System.IO
-open System.Text
 open VDS.RDF.Parsing
 open VDS.RDF.Parsing.Tokens
 open Obrys.Store.EncodeForUri
@@ -60,14 +59,13 @@ let private scanToken (text: string) (starts: int[]) (scan: Scan) (token: IToken
     let kind = token.TokenType
     let value' = valueOf token
 
-    if kind = Token.PREFIX then
-        Ok { scan with Pending = Some value' }
-    elif kind = Token.URI && scan.Pending.IsSome then
-        Ok { scan with Pending = None; Prefixes = Map.add scan.Pending.Value value' scan.Prefixes }
-    elif kind = Token.ENCODEFORURI then
+    match scan.Pending with
+    | _ when kind = Token.PREFIX -> Ok { scan with Pending = Some value' }
+    | Some prefix when kind = Token.URI -> Ok { scan with Pending = None; Prefixes = Map.add prefix value' scan.Prefixes }
+    | _ when kind = Token.ENCODEFORURI ->
         checkedSpan text starts token (fun found -> found.Equals("ENCODE_FOR_URI", StringComparison.OrdinalIgnoreCase))
         |> add
-    elif kind = Token.URI && isBuiltInIri value' then
+    | _ when kind = Token.URI && isBuiltInIri value' ->
         // The token positions cover the IRI without its angle brackets, so the cut is widened to take them.
         checkedSpan text starts token (fun found -> found = value')
         |> Result.bind (fun inner ->
@@ -75,14 +73,13 @@ let private scanToken (text: string) (starts: int[]) (scan: Scan) (token: IToken
                 wait (Ok { From = inner.From - 1; To = inner.To + 1 })
             else
                 Error "IRI token not enclosed in angle brackets")
-    elif kind = Token.QNAME then
+    | _ when kind = Token.QNAME ->
         let colon = value'.IndexOf ':'
 
         match (if colon >= 0 then Map.tryFind (value'.Substring(0, colon + 1)) scan.Prefixes else None) with
         | Some ns when isBuiltInIri (ns + value'.Substring(colon + 1)) -> checkedSpan text starts token (fun found -> found = value') |> wait
         | _ -> Ok scan
-    else
-        Ok scan
+    | _ -> Ok scan
 
 /// Takes the next token into the scan. A comment is skipped, so that one between an IRI and its bracket changes nothing. A waiting span is kept when this token opens an argument list, and dropped otherwise.
 let private step (text: string) (starts: int[]) (scan: Scan) (token: IToken) : Result<Scan, string> =
@@ -116,6 +113,15 @@ let private findSpans (text: string) (syntax: SparqlQuerySyntax) : Result<Span l
 
     loop { Pending = None; Prefixes = Map.empty; Spans = []; Candidate = None }
 
+/// The text with each span cut out and a call of our function put in its place.
+let private cut (text: string) (spans: Span list) : string =
+    let pieces, last =
+        spans
+        |> List.sortBy (fun span -> span.From)
+        |> List.mapFold (fun at span -> text.Substring(at, span.From - at) + "<" + FunctionIri + ">", span.To) 0
+
+    String.concat "" (pieces @ [ text.Substring last ])
+
 /// Replaces each call of the built-in in the text. The syntax is the one the text will be parsed in.
 let apply (syntax: SparqlQuerySyntax) (text: string) : Outcome =
     let found =
@@ -128,17 +134,4 @@ let apply (syntax: SparqlQuerySyntax) (text: string) : Outcome =
     match found with
     | Choice2Of2 message -> NotTokenised message
     | Choice1Of2(Error message) -> SpanMismatch message
-    | Choice1Of2(Ok spans) ->
-        let builder = StringBuilder(text.Length + spans.Length * 20)
-
-        let last =
-            spans
-            |> List.sortBy (fun span -> span.From)
-            |> List.fold
-                (fun at span ->
-                    builder.Append(text, at, span.From - at).Append('<').Append(FunctionIri).Append('>') |> ignore
-                    span.To)
-                0
-
-        builder.Append(text, last, text.Length - last) |> ignore
-        Replaced(builder.ToString(), spans.Length)
+    | Choice1Of2(Ok spans) -> Replaced(cut text spans, spans.Length)

@@ -11,6 +11,7 @@ let private isIri (term: Term) : bool =
 
 /// Every node reached from the start by the step, the start included, each with the node it was first reached from. An object that is not an IRI is ignored. The next nodes are taken in sorted order, so the result depends on the links and never on the order a reader gives them in. It ends on a cycle.
 let reach (step: Term -> Term list) (start: Term) : Map<Term, Term option> =
+    // A hot path over hierarchies of real size, so the visited set and the queue are mutable and local, and only the map is returned.
     let reached = Dictionary<Term, Term option>()
     let pending = Queue<Term>()
     reached[start] <- None
