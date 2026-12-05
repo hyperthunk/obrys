@@ -25,7 +25,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
 | OB-3a | the store on dotNetRDF, with a function of our own in place of one faulty built-in, and a check that refuses what is left | built 2026-12-05 |  |
 | OB-3b | whether the in-memory graph is safe with a writer beside readers | planned | OB-3a |
-| OB-4a | the plan and the evaluator in `Obrys.Eligibility`, with their model and laws | building 2026-12-05 | OB-3a |
+| OB-4a | the plan and the evaluator in `Obrys.Eligibility`, with their model and laws | built 2026-12-05 |  |
 | OB-4b | the two modules, the vocabulary, the twenty assets and the oracle | planned | OB-3, OB-4a |
 | OB-4c | evidence bindings | planned | OB-4b |
 | OB-4d | profiles of several conditions | planned | OB-4c |
@@ -43,3 +43,4 @@ The repository's first layout is written: the working agreement, the licences, t
 - 2026-12-05: OB-3a built. `dotNetRdf.Core` 3.5.2 is in `Obrys.Store` alone with AngleSharp pinned to 1.11.0, and the store holds the function of our own, the replacement, the check and one entry point. The 262 cases of the spike run as tests. The [Validation Pack](../validation/OB-3a.md) has the results and says that the workflow's result on Windows is not yet recorded. TD-03 and TD-04 raised.
 - 2026-12-05: OB-KDR-007 accepted. OB-4 is cut into OB-4a to OB-4d around a plan and an evaluator in a project of their own, and OB-3b is planned at the maintainer's word, to test a writer beside readers on the in-memory graph.
 - 2026-12-05: OB-4a marked building at the maintainer's word.
+- 2026-12-05: OB-4a built. `Obrys.Eligibility` holds the decision, the reader, the plan and the evaluator for concept conditions, with FSharp.Core alone, and `Obrys.Store` implements the reader over a snapshot of its dataset. The evaluator agrees with a model on generated cases, and the laws hold, two of the sketch's in a narrowed form. The [Validation Pack](../validation/OB-4a.md) has the results, LATTICE's disagreements and the questions, and says that the workflow's result on Windows is not yet recorded. TD-05 to TD-08 raised.
