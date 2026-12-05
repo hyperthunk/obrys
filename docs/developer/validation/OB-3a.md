@@ -66,7 +66,7 @@ Lock files changed, eight of ten.
 
 The engine module is `internal`, and `Obrys.Store.Tests` sees it through `InternalsVisibleTo`. `AssetStore.fs` and its tests are as they were. The public surface of `Obrys.Store` did not change, and `NullabilityTests` still passes.
 
-- **The function** is at `urn:obrys:fn:encode-for-uri`. It encodes as UTF-8 and keeps A-Z a-z 0-9 - _ . ~. It returns a simple literal, and raises `RdfQueryException` for an argument that is not a plain, `xsd:string` or language-tagged literal, which is how the engine learns an expression has no value. Its `Variables` are its argument's.
+- **The function** was at an IRI in the `urn` scheme when this pack was run, and is now at `https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri` (see the choices below). It encodes as UTF-8 and keeps A-Z a-z 0-9 - _ . ~. It returns a simple literal, and raises `RdfQueryException` for an argument that is not a plain, `xsd:string` or language-tagged literal, which is how the engine learns an expression has no value. Its `Variables` are its argument's.
 - **Registration** takes a lock of our own and runs once. Every entry point calls it first, so no caller has to remember to.
 - **The check** reports each hit with a reason and a path, and refuses the built-in in both forms, an unknown function, a `CALL` of a built-in IRI, a `CALL` whose function is computed, a `SERVICE` and a `LOAD`. It walks projections, the WHERE pattern, GROUP BY, HAVING, ORDER BY, BIND, LET, FILTER, sub-queries, EXISTS and NOT EXISTS, aggregate arguments, and an update's WHERE pattern.
 - **The entry point** has `runQuery`, `runUpdate`, `inspectQuery` and `inspectUpdate` (parse and check text as it stands), `replaceCalls`, `quads`, and `upstreamEncodeForUri`. Each returns a `Result` whose error is `ParseFailed`, `NotReplaced`, `Refused` or `EvaluationFailed`. No engine type is in a signature, and a variable that is not bound is absent from its row.
@@ -106,7 +106,7 @@ Each was applied to the tree, the suite was run, and the change was reverted. Th
 | 3 | the replacement returns the text unchanged | 270 failed. The case q01 reported `Refused [BuiltInKeyword at query/projection ?e]` |
 | 4 | the replacement unchanged and the check empty, which is a forgotten replacement with no guard | 253 failed. The case q01 reported `EvaluationFailed "The engine gave a literal with no text."`, the engine's wrong value caught where it enters |
 | 5 | `~` left out of the unreserved characters | 48 failed. The property `the function agrees with Uri.EscapeDataString` reported `Failed after 8 tests`, the input `"~怖Vs"`, `Original seed: (6620714203266429679UL, 17589378780193230377UL)` and a line to replay it. Many cases failed with the wrong rows |
-| 6 | the registration call removed | 273 failed. `sixteen threads` saw sixteen zeros where it expected sixteen ones, and q01 was `Refused [UnknownFunction "urn:obrys:fn:encode-for-uri"]` |
+| 6 | the registration call removed | 273 failed. `sixteen threads` saw sixteen zeros where it expected sixteen ones, and q01 was `Refused` for an `UnknownFunction` with the function's IRI of that day |
 | 7 | the call to register removed from `replaceCalls` alone | the suite passed in a full run, since another test registered first. Run alone, `q02 BIND top level` failed with `Refused [UnknownFunction ...]`. This is a fault by test order. With the fresh-process tests added, the full run failed 2 of 568, `a query case run alone in a fresh process passes` and `an update case ...`, and printed the child's failure |
 | 8 | the lock file's AngleSharp minimum of `dotNetRdf.Core` changed from 1.4.0 to 1.6.0 | `PinTests` failed with `dotNetRdf.Core now asks for AngleSharp 1.6.0, which is past the advisory. Remove the pin from Directory.Packages.props and TD-03 ...` |
 
@@ -145,7 +145,7 @@ The slice adds an engine inside the process and no way in. No request chooses a 
 
 ## Choices the records did not make
 
-- **The function's IRI** is `urn:obrys:fn:encode-for-uri`. The repository states no namespace of its own.
+- **The function's IRI** was an IRI in the `urn` scheme with the segments `obrys`, `fn` and `encode-for-uri` when this pack was run, since the repository stated no namespace of its own. It moved on 2026-12-05 to `https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri`, under the namespace the maintainer stated. The runs above used the earlier IRI, and the old spelling is left out of this file so that a search for it over the repository finds only the spikes.
 - **The syntax** is the parser's `Extended`, so that `CALL` parses. `Sparql_1_1` would refuse a `CALL` as a parse error and leave the check of it unreached.
 - **Where the entry point lives** is `Obrys.Store.SparqlEngine`, one module, internal. The function, the replacement and the check are three modules before it, each internal, and only `SparqlEngine` runs a query.
 - **The result types** are `Term` (`Iri`, `Literal` with a language and a datatype as options, `Blank`), `Triple`, `Quad`, and `QueryResult` (`Solutions`, `Answer`, `Triples`). A literal's datatype is absent for a simple literal, an `xsd:string` literal and a language-tagged one.

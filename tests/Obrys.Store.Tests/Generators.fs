@@ -115,7 +115,7 @@ let queryWithBuiltIn: Gen<string * string> =
         // The text of a comment runs to the end of its line, so the line break is part of it.
         let note = lead + "# " + comment + "\n"
         // The same query with the call written as our own function, which no replacement is needed for.
-        let own = "<urn:obrys:fn:encode-for-uri>(?x)"
+        let own = "<https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri>(?x)"
         return prefixSeed + prologue + shape call note decoyText, prefixSeed + shape own note decoyText
     }
 

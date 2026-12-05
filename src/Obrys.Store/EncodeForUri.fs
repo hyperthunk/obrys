@@ -13,9 +13,9 @@ open VDS.RDF.Query
 open VDS.RDF.Query.Expressions
 open VDS.RDF.Query.Expressions.Functions
 
-/// The IRI of our function. No namespace is stated elsewhere in the repository, so this is a choice for the maintainer to ratify.
+/// The IRI of our function, which is under Obrys's namespace.
 [<Literal>]
-let FunctionIri = "urn:obrys:fn:encode-for-uri"
+let FunctionIri = "https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri"
 
 /// The IRI the engine reads as the XPath form of the built-in.
 [<Literal>]
