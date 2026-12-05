@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+# Optional. A developer who uses mise gets the .NET SDK that global.json pins, with no task to run first. Nothing reads this file without mise, and global.json stays the pin the build obeys (OB-KDR-002, addendum of 2026-12-05). The two versions are moved together, and a mismatch stops `dotnet` with no compatible SDK found.
+
+[tools]
+dotnet = "10.0.404"
