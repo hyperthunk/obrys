@@ -23,6 +23,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-2b | git hooks for the quick checks, installed by one command and in a cloud session | planned |  |
 | OB-2c | skills composed by Вивід from the domains and carried from LATTICE, by the maintainer from a runbook | planned |  |
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
+| OB-3a | the store on dotNetRDF, with a function of our own in place of one faulty built-in, and a check that refuses what is left | building 2026-12-05 |  |
 | OB-4 | the first vertical slice, one standard evaluated over twenty invented assets | planned | OB-3 |
 | OB-5 | the assets and the standard on pages rendered on the server | planned | OB-4 |
 
@@ -34,3 +35,4 @@ The repository's first layout is written: the working agreement, the licences, t
 - 2026-12-05: a `spikes/` root accepted by the maintainer as an addendum to OB-KDR-002, and the first spike kept there, the algebra rewrite of `ENCODE_FOR_URI` with its 262 cases.
 - 2026-12-05: a third spike, an extension function in place of `ENCODE_FOR_URI`, passed in every position, and OB-KDR-006's decisions 5 and 6 were revised to it, still Proposed. BL-06 raised.
 - 2026-12-05: OB-KDR-006 and the addendum to OB-KDR-001 accepted by the maintainer.
+- 2026-12-05: OB-3a planned at the maintainer's word and marked building.
