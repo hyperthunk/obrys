@@ -52,6 +52,26 @@ A small interface of our own, put, get, list and delete by a key, with a file's 
 7. **Azure packages.** `Azure.Storage.Blobs` and a SQL client are each a dependency and a decision record's line. Leaning each in a project of its own, so that a deployment with no cloud references none.
 8. **Does this wait for LATTICE?** LATTICE's store interface, its relational realisation and its .NET caller library are all ahead of what is built. Leaning that Obrys builds A behind its own interface now and records in LATTICE what it learned, as it does for the evaluator.
 
+## Answered by the maintainer, 2026-12-05
+
+1. **The log is the authority and the graph is derived.** Option A.
+2. **The database is chosen by whoever deploys**, with its access configured and never committed: credentials or certificate locations from Azure's key service in the cloud, and from a local scheme for tests and local use. A local form runs on Windows as on Linux, and the workflow shows it on Windows while no Windows machine is to hand.
+3. **One writer to the in-memory graph at a time.** The library is not built for concurrent writing. How concurrent writes are handled is decided later.
+4. **Assume four to five million triples.** The architecture may change as that becomes clearer. For now it needs to work.
+5. **A vocabulary edit goes through the same log.**
+6. **The vocabularies we ship are served by the web application as static content**, copied from the generated Turtle at build, and loaded from that known place.
+7. **Azure packages sit in projects of their own.**
+8. **Obrys does not wait for LATTICE.** It builds behind its own interface and records in LATTICE what it learns.
+
+## Raised by those answers
+
+- **A file database needs no installation.** SQLite runs inside the process from its package, on Windows and Linux alike, so the mise task the maintainer suggests would create or reset a local database file and install nothing. A server database on a laptop is a heavier thing, and the lightest of those that matches Azure SQL's dialect runs on Windows alone or in a container.
+- **Two dialects.** A local file database and Azure SQL differ in types, in how a sequence is guarded and in isolation. The schema stays to a few tables and plain statements, and the same store tests run against each database we claim. The hosted workflow can run a SQL Server container on Linux and not on Windows, so what is shown on Windows is the file database.
+- **Memory and start-up at five million triples are not measured.** The spikes went to a few tens of thousands. A spike loads five million triples into the engine's graph, with its six indexes, and reports memory, the time to rebuild from a log and from a snapshot, and the time of the walks the evaluator makes. It runs before the store is designed in detail, since its answer may rule out replay without snapshots, or the in-memory graph itself.
+- **Writers and readers.** The graph API spike showed several readers safe with no writer, and did not test a writer beside them. A write therefore excludes readers, or readers hold a snapshot, until that is tested.
+- **Static content is public to whoever can reach the application.** That suits the vocabularies we ship, which are public in this repository. A deployment's own vocabularies and edits are in the log and are never written to the static folder.
+- **Secrets.** Configuration names where a secret is, never the secret. The local scheme is the framework's user secrets or the environment, outside the checkout.
+
 ## Not in this sketch
 
 Sign-in and authorisation, encryption at rest, backup schedules and retention. Each joins the threat model when its decision is made.
