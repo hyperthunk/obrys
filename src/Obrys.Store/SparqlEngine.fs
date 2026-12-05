@@ -51,6 +51,11 @@ type Dataset() =
 
     member internal _.Graphs: IGraph list = store.Graphs |> Seq.toList
 
+    /// Adds a graph's triples to the graph of the same name, or adds the graph where there is none.
+    member internal _.Merge(graph: IGraph) : unit =
+        store.Add(graph, true) |> ignore
+        dataset.Flush()
+
 let private xsdString = "http://www.w3.org/2001/XMLSchema#string"
 
 let private toTerm (node: INode) : Result<Term, string> =
@@ -193,6 +198,47 @@ let quads (dataset: Dataset) : Result<Quad list, string> =
 
         graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found })))
     |> all
+
+let private emptyGraph (name: string option) : Result<IGraph, string> =
+    try
+        match name with
+        | None -> Ok(new Graph() :> IGraph)
+        | Some found -> Ok(new Graph(UriNode(Uri found)) :> IGraph)
+    with :? UriFormatException as error ->
+        Error error.Message
+
+/// Parses Turtle into a graph of the dataset, the default graph where no name is given, merged with what that graph holds. The text is parsed whole first, so a text the parser refuses adds nothing.
+let loadTurtle (dataset: Dataset) (graph: string option) (text: string) : Result<unit, Failure> =
+    emptyGraph graph
+    |> Result.mapError ParseFailed
+    |> Result.bind (fun parsed ->
+        parsing (fun () ->
+            use reader = new IO.StringReader(text)
+            TurtleParser().Load(parsed, reader)
+            parsed))
+    |> Result.map dataset.Merge
+
+/// Adds triples to a graph of the dataset, the default graph where no name is given. Nothing is added if a term cannot be made into a node.
+let addTriples (dataset: Dataset) (graph: string option) (triples: Triple list) : Result<unit, string> =
+    emptyGraph graph
+    |> Result.bind (fun made ->
+        let node (term: Term) : INode =
+            match term with
+            | Iri iri -> made.CreateUriNode(Uri iri)
+            | Blank id -> made.CreateBlankNode id
+            | Literal(lexical, Some language, _) -> made.CreateLiteralNode(lexical, language)
+            | Literal(lexical, None, Some datatype) -> made.CreateLiteralNode(lexical, Uri datatype)
+            | Literal(lexical, None, None) -> made.CreateLiteralNode lexical
+
+        try
+            for triple in triples do
+                made.Assert(VDS.RDF.Triple(node triple.Subject, node triple.Predicate, node triple.Object)) |> ignore
+
+            dataset.Merge made
+            Ok()
+        with
+        | :? UriFormatException as error -> Error error.Message
+        | :? RdfException as error -> Error error.Message)
 
 /// The query the probe runs. A constant, never built from a value (PRI-55).
 [<Literal>]

@@ -181,11 +181,18 @@
           "FSharp.Core": "[10.1.404, )"
         }
       },
+      "obrys.eligibility": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )"
+        }
+      },
       "obrys.store": {
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[10.1.404, )",
           "Obrys.Domain": "[1.0.0, )",
+          "Obrys.Eligibility": "[1.0.0, )",
           "dotNetRdf.Core": "[3.5.2, )"
         }
       },

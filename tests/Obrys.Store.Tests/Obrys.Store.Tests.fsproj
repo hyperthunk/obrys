@@ -21,6 +21,8 @@
     <Compile Include="LayerTests.fs" />
     <Compile Include="PinTests.fs" />
     <Compile Include="RegistrationTests.fs" />
+    <Compile Include="EligibilityFixtures.fs" />
+    <Compile Include="EligibilityReaderTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />
@@ -31,5 +33,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Obrys.Store/Obrys.Store.fsproj" />
     <ProjectReference Include="../../src/Obrys.Domain/Obrys.Domain.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
   </ItemGroup>
 </Project>

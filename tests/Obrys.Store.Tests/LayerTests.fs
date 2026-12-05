@@ -50,6 +50,35 @@ let sourceFilesOutsideTheStoreThatNameTheLibrary (files: string list) : string l
     |> List.filter (fun file -> File.ReadAllText(file).Contains(libraryNamespace, StringComparison.Ordinal))
     |> List.map (fun file -> Path.GetRelativePath(root, file))
 
+/// The projects a project file references, by name.
+let private projectsOf (file: string) : string list =
+    XDocument.Load(file).Descendants()
+    |> Seq.filter (fun element -> element.Name.LocalName = "ProjectReference")
+    |> Seq.choose (fun element ->
+        match element.Attribute(XName.Get "Include") with
+        | null -> None
+        | attribute -> Option.ofObj (Path.GetFileNameWithoutExtension(attribute.Value.Replace('\\', '/'))))
+    |> List.ofSeq
+
+/// The source projects that may reference Obrys.Eligibility (OB-KDR-002, addendum of 2026-12-05). It references none.
+let private mayReferenceEligibility = [ "Obrys.Store"; "Obrys.Application" ]
+
+/// Each break of the layer rule for Obrys.Eligibility among the source projects: a project it references, or a source project not allowed to reference it that does.
+let eligibilityLayerFindings (files: string list) : string list =
+    let sources = files |> List.filter (fun file -> file.StartsWith(Path.Combine(root, "src") + string Path.DirectorySeparatorChar, StringComparison.Ordinal))
+
+    sources
+    |> List.collect (fun file ->
+        let name = Path.GetFileNameWithoutExtension file
+        let referenced = projectsOf file
+
+        if name = "Obrys.Eligibility" then
+            referenced |> List.map (sprintf "Obrys.Eligibility references %s")
+        elif List.contains "Obrys.Eligibility" referenced && not (List.contains name mayReferenceEligibility) then
+            [ sprintf "%s references Obrys.Eligibility" name ]
+        else
+            [])
+
 [<Tests>]
 let tests =
     testList
@@ -63,6 +92,13 @@ let tests =
           <| fun () ->
               let findings = sourceFilesOutsideTheStoreThatNameTheLibrary sourceFiles
               Expect.isEmpty findings (sprintf "A source file outside the store names the RDF library's namespace:\n%s" (String.concat "\n" findings))
+
+          testCase "Obrys.Eligibility references no project, and of the source projects only Obrys.Store and Obrys.Application reference it"
+          <| fun () ->
+              let findings = eligibilityLayerFindings projectFiles
+              Expect.isEmpty findings (sprintf "The layer rule for Obrys.Eligibility is broken:\n%s" (String.concat "\n" findings))
+              let store = projectFiles |> List.find (fun file -> Path.GetFileNameWithoutExtension file = "Obrys.Store")
+              Expect.contains (projectsOf store) "Obrys.Eligibility" "The store does not reference Obrys.Eligibility, so the check read the wrong files."
 
           testCase "Obrys.Store references dotNetRdf.Core and no other dotNetRdf package, and the check reads the files it should"
           <| fun () ->

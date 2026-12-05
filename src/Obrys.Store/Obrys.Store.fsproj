@@ -6,6 +6,7 @@
     <Compile Include="Replacement.fs" />
     <Compile Include="Check.fs" />
     <Compile Include="SparqlEngine.fs" />
+    <Compile Include="EligibilityReader.fs" />
   </ItemGroup>
   <ItemGroup>
     <!-- The engine module is internal. The tests of it see it through this, and the public surface stays as it was. -->
@@ -16,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Obrys.Domain/Obrys.Domain.fsproj" />
+    <ProjectReference Include="../Obrys.Eligibility/Obrys.Eligibility.fsproj" />
   </ItemGroup>
 </Project>

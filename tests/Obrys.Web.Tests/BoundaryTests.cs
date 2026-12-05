@@ -8,7 +8,7 @@ namespace Obrys.Web.Tests;
 [TestClass]
 public sealed class BoundaryTests
 {
-    private static readonly string[] Forbidden = ["Obrys.Domain", "Obrys.Store"];
+    private static readonly string[] Forbidden = ["Obrys.Domain", "Obrys.Store", "Obrys.Eligibility"];
 
     [TestMethod]
     public void ProjectFileReferencesObrysApplicationAlone()
@@ -24,6 +24,7 @@ public sealed class BoundaryTests
         CollectionAssert.AreEqual(new[] { "Obrys.Application" }, projectReferences);
         CollectionAssert.DoesNotContain(packageReferences, "Obrys.Domain");
         CollectionAssert.DoesNotContain(packageReferences, "Obrys.Store");
+        CollectionAssert.DoesNotContain(packageReferences, "Obrys.Eligibility");
     }
 
     [TestMethod]

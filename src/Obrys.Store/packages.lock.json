@@ -90,6 +90,12 @@
           "FSharp.Core": "[10.1.404, )"
         }
       },
+      "obrys.eligibility": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )"
+        }
+      },
       "AngleSharp": {
         "type": "CentralTransitive",
         "requested": "[1.11.0, )",
