@@ -135,7 +135,7 @@ The slice adds an engine inside the process and no way in. No request chooses a 
 
 ## What could not be shown
 
-- **Windows, and the workflow.** Not run. AGENTS.md has a slice `built` only when the workflow has passed on both systems at a commit this pack names. The row is `built` at the maintainer's word, and the commit and the result of the workflow on both systems are to be added here after the push. The tests that start a child process and read project files use the process path and the repository root, and have not run on Windows.
+- **Windows, and the workflow.** Run after the push. The workflow passed on Linux and on Windows at `8a0ddde` and again at `7a012c6`, the commit that holds the fault found in review, so the tests that start a child process and read project files have run on both systems.
 - **`vyd`.** It failed to import in this session, so the index was not asked and the board was not rebuilt. The status record was edited by hand.
 - **A case count in a scheduled run.** As for OB-2a, none exists.
 - **The query a LATTICE compiler writes.** OB-Q4 is open. The cases are the spike's, and a query of LATTICE's is not among them.
