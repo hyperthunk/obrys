@@ -60,11 +60,11 @@ let tests =
               let findings = sourceProjectsReferencingTestPackages sourceProjectFiles
               Expect.isEmpty findings (sprintf "A source project holds a test package:\n%s" (String.concat "\n" findings))
 
-          testCase "the check finds the five source projects"
+          testCase "the check finds the six source projects"
           <| fun () ->
               let names = sourceProjectFiles |> List.map (fun file -> Path.GetFileNameWithoutExtension file)
 
               Expect.equal
                   names
-                  [ "Obrys.Application"; "Obrys.Domain"; "Obrys.Publication"; "Obrys.Store"; "Obrys.Web" ]
-                  "The source projects were not the five expected." ]
+                  [ "Obrys.Application"; "Obrys.Domain"; "Obrys.Eligibility"; "Obrys.Publication"; "Obrys.Store"; "Obrys.Web" ]
+                  "The source projects were not the six expected." ]

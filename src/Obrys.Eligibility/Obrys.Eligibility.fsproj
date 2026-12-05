@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- References no package and no project, FSharp.Core alone (OB-KDR-002, addendum of 2026-12-05). A test in tests/Obrys.Eligibility.Tests fails if either changes. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Terms.fs" />
+    <Compile Include="Decision.fs" />
+    <Compile Include="Reader.fs" />
+    <Compile Include="Walk.fs" />
+    <Compile Include="Plan.fs" />
+    <Compile Include="Evaluator.fs" />
+    <Compile Include="Evaluation.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Obrys.Eligibility.Tests" />
+  </ItemGroup>
+</Project>

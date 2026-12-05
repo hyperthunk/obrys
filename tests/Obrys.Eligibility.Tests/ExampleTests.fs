@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Examples, each documenting one case where no law states it alone: a case for each reason for Undetermined, each refusal, the resolution of a contract's bindings, and the cases where the sketch's laws as first written do not hold under LATTICE's semantics.
+module Obrys.Eligibility.Tests.ExampleTests
+
+open System
+open Expecto
+open Obrys.Eligibility
+open Obrys.Eligibility.Tests.Model
+open Obrys.Eligibility.Tests.ModelTests
+
+/// A small hierarchical case, with c0 at the top, c1 and c2 beneath it, c3 beneath c1. c1 is required and c3 excluded.
+let private technology: Case =
+    { Members = [ "c0"; "c1"; "c2"; "c3" ]
+      Outsiders = [ "o0" ]
+      Links = [ "c1", "c0"; "c2", "c0"; "c3", "c1" ]
+      Noise = []
+      Matching = ByHierarchy
+      Walked = Broader
+      Required = [ "c1" ]
+      Excluded = [ "c3" ]
+      Candidates = []
+      Negated = false
+      Unresolved = false }
+
+let private outcome (case: Case) (values: string list) : Result<Outcome, Refusal> = evaluateCase case values |> Result.map outcomeOf
+
+let private refusal (facts: Fact list) : Refusal option =
+    match Evaluation.plan (reader facts) context condition with
+    | Error refused -> Some refused
+    | Ok _ -> None
+
+// ---------------------------------------------------------------------------------------------- binding resolution
+
+let private schemeA, schemeB, schemeC = concept "scheme-a", concept "scheme-b", concept "scheme-c"
+let private emea, uk = concept "emea", concept "uk"
+
+/// A hierarchical condition whose contract has the bindings given, and c1 in each scheme as its required concept.
+let private bound (bindings: Fact list) : Fact list =
+    List.concat
+        [ [ fact condition (elgTerm "matchStrategy") (elgTerm "HierarchicalMatch")
+            fact condition (elgTerm "constrainedByContract") contract
+            fact condition (elgTerm "requiredConcept") (concept "c1") ]
+          [ schemeA; schemeB; schemeC ] |> List.map (fun scheme -> fact (concept "c1") (skosTerm "inScheme") scheme)
+          bindings ]
+
+let private binding (name: string) (scheme: Term) (scopes: Term list) (from: string) (until: string option) : Fact list =
+    let node = concept name
+    let period = concept (name + "-period")
+
+    List.concat
+        [ [ fact node (vocTerm "forContract") contract
+            fact node (vocTerm "bindsScheme") scheme
+            fact node (fndTerm "hasTemporalScope") period
+            fact period (fndTerm "validFrom") (dateTime from) ]
+          until |> Option.toList |> List.map (fun ending -> fact period (fndTerm "validTo") (dateTime ending))
+          scopes |> List.map (fun scope -> fact node (vocTerm "bindingScope") scope) ]
+
+/// The scheme a decision for c1 rests on, read from its evidence.
+let private resolvedScheme (facts: Fact list) (scopes: Term list) (time: DateTimeOffset) : Result<Term option, Refusal> =
+    Evaluation.evaluate (reader facts) { At = time; Scopes = Set.ofList scopes } condition (candidateFacts [ "c1" ])
+    |> Result.map (fun decision ->
+        decision.Evidence
+        |> List.tryPick (fun found -> if found.Property = skosTerm "inScheme" then Some found.Value else None))
+
+let private march = DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero)
+
+[<Tests>]
+let tests =
+    testList
+        "Examples"
+        [ testList
+              "A reason for each Undetermined"
+              [ testCase "no candidate is MissingCandidate"
+                <| fun () -> Expect.equal (outcome technology []) (Ok(U MissingCandidate)) "No candidate offered."
+
+                testCase "two candidates are SeveralCandidates"
+                <| fun () -> Expect.equal (outcome technology [ "c1"; "c2" ]) (Ok(U SeveralCandidates)) "Two candidates offered."
+
+                testCase "two facts offering one value are one candidate"
+                <| fun () ->
+                    let offered = [ fact question (elgTerm "candidateConcept") (concept "c1"); fact (concept "asset") (elgTerm "candidateConcept") (concept "c1") ]
+                    let decision = Evaluation.evaluate (reader (graphOf { technology with Excluded = [] })) context condition offered
+                    Expect.equal (decision |> Result.map outcomeOf) (Ok P) "One value offered twice is one candidate."
+
+                testCase "a candidate outside the scheme is OutsideScheme"
+                <| fun () -> Expect.equal (outcome technology [ "o0" ]) (Ok(U OutsideScheme)) "o0 is not in the scheme."
+
+                testCase "a candidate strictly above the exclusion is AboveExclusion (L11)"
+                <| fun () -> Expect.equal (outcome technology [ "c1" ]) (Ok(U AboveExclusion)) "c1 is admitted and stands above c3."
+
+                testCase "an unnamed member of a scheme with no link is NoHierarchy (L14)"
+                <| fun () -> Expect.equal (outcome { technology with Links = [] } [ "c2" ]) (Ok(U NoHierarchy)) "c2 cannot be placed."
+
+                testCase "a contract whose bindings do not apply, with no bound scheme, is NoApplicableBinding for every candidate (L9)"
+                <| fun () ->
+                    for values in [ []; [ "c1" ]; [ "c3" ]; [ "o0" ]; [ "c1"; "c2" ] ] do
+                        Expect.equal (outcome { technology with Unresolved = true } values) (Ok(U NoApplicableBinding)) (sprintf "%A" values)
+
+                testCase "each reason has the IRI of LATTICE's diagnostic"
+                <| fun () ->
+                    let executable = "https://www.nebularis.org/neuro-semantic/lattice/executable#"
+
+                    for reason, local in
+                        [ MissingCandidate, "MissingCandidate"
+                          SeveralCandidates, "SeveralCandidates"
+                          OutsideScheme, "OutsideScheme"
+                          AboveExclusion, "AboveExclusion"
+                          NoHierarchy, "NoHierarchy"
+                          NoApplicableBinding, "NoApplicableBinding" ] do
+                        Expect.equal reason.Iri (executable + local) local
+
+                testCase "the other decisions of the small scheme"
+                <| fun () ->
+                    Expect.equal (outcome technology [ "c3" ]) (Ok D) "c3 is excluded (L10)."
+                    Expect.equal (outcome technology [ "c2" ]) (Ok D) "c2 is not beneath c1."
+                    Expect.equal (outcome technology [ "c0" ]) (Ok D) "c0 is above c1, not beneath it."
+                    Expect.equal (outcome { technology with Excluded = [] } [ "c3" ]) (Ok P) "c3 is beneath c1." ]
+
+          testList
+              "Where the sketch's laws as first written do not hold under LATTICE's semantics"
+              [ // The law holds where the scheme already has a link, and the property says so. Over a flat scheme, L14 leaves an unnamed member Undetermined, and the first link makes the scheme one that can place it.
+                testCase "adding a concept beneath a required one in a scheme with no link moves an unnamed member from Undetermined to Denied"
+                <| fun () ->
+                    let flat = { technology with Links = []; Excluded = [] }
+                    Expect.equal (outcome flat [ "c2" ]) (Ok(U NoHierarchy)) "c2 is unplaced in a flat scheme."
+                    let added = { flat with Members = flat.Members @ [ "added" ]; Links = [ "added", "c1" ] }
+                    Expect.equal (outcome added [ "c2" ]) (Ok D) "With one link the scheme places c2 outside c1."
+
+                // The scheme is read as complete (L10, L12), so a link that was the only route to an exclusion carried the Denied.
+                testCase "removing the link that placed a candidate beneath an exclusion moves it from Denied to Permitted"
+                <| fun () ->
+                    let diamond = { technology with Links = [ "c1", "c0"; "c3", "c1"; "c2", "c3"; "c2", "c1" ] }
+                    Expect.equal (outcome diamond [ "c2" ]) (Ok D) "c2 is beneath the exclusion c3."
+                    Expect.equal (outcome { diamond with Links = [ "c1", "c0"; "c3", "c1"; "c2", "c1" ] } [ "c2" ]) (Ok P) "Without the link c2 is beneath c1 alone."
+
+                testCase "removing one of two candidates moves SeveralCandidates to the other's decision"
+                <| fun () ->
+                    let case = { technology with Excluded = [] }
+                    Expect.equal (outcome case [ "c1"; "c3" ]) (Ok(U SeveralCandidates)) "Two candidates."
+                    Expect.equal (outcome case [ "c3" ]) (Ok P) "One candidate, beneath c1."
+
+                testCase "under negation, removing a link towards the required concept moves Denied to Permitted (L16)"
+                <| fun () ->
+                    let case = { technology with Excluded = []; Negated = true }
+                    Expect.equal (outcome case [ "c3" ]) (Ok D) "c3 is beneath c1, negated."
+                    Expect.equal (outcome { case with Links = [ "c1", "c0"; "c2", "c0"; "c3", "c0" ] } [ "c3" ]) (Ok P) "Not beneath c1, negated."
+
+                // The sketch lists "a type joined to nothing in it" as Undetermined. LATTICE's table makes it Denied where the scheme has a link, and Undetermined only outside the scheme (OutsideScheme) or over a flat one (L14).
+                testCase "a member joined to nothing in a scheme with links is Denied"
+                <| fun () ->
+                    let case = { technology with Members = technology.Members @ [ "alone" ] }
+                    Expect.equal (outcome case [ "alone" ]) (Ok D) "The otherwise row of the table." ]
+
+          testList
+              "Refusals"
+              [ let plain = graphOf technology
+                let without (property: Term) = plain |> List.filter (fun found -> not (found.Subject = condition && found.Property = property))
+
+                testCase "a condition with no match strategy"
+                <| fun () -> Expect.equal (refusal (without (elgTerm "matchStrategy"))) (Some(NoMatchStrategy condition)) ""
+
+                testCase "a condition matching by an interval or a wildcard"
+                <| fun () ->
+                    for strategy in [ "IntervalContainment"; "Wildcard" ] do
+                        let facts = fact condition (elgTerm "matchStrategy") (elgTerm strategy) :: without (elgTerm "matchStrategy")
+                        Expect.equal (refusal facts) (Some(UnsupportedStrategy(condition, elgTerm strategy))) strategy
+
+                testCase "a condition with a wildcard policy other than NoWildcard"
+                <| fun () ->
+                    let facts = fact condition (elgTerm "wildcardSemantics") (elgTerm "SingleDimensionWildcard") :: without (elgTerm "wildcardSemantics")
+                    Expect.equal (refusal facts) (Some(UnsupportedWildcard(condition, elgTerm "SingleDimensionWildcard"))) ""
+
+                testCase "a condition with neither a required nor an excluded concept"
+                <| fun () ->
+                    let facts = without (elgTerm "requiredConcept") |> List.filter (fun found -> found.Property <> elgTerm "excludedConcept")
+                    Expect.equal (refusal facts) (Some(NoConcepts condition)) ""
+
+                testCase "two match strategies"
+                <| fun () ->
+                    let facts = fact condition (elgTerm "matchStrategy") (elgTerm "ExactMatch") :: plain
+                    Expect.isTrue (refusal facts |> Option.exists (function SeveralValues(_, property, _) -> property = elgTerm "matchStrategy" | _ -> false)) ""
+
+                testCase "a relation that is not declared a sub-property of skos:broader"
+                <| fun () ->
+                    let other = concept "partOf"
+                    let facts = fact condition (elgTerm "hierarchyRelation") other :: plain
+                    Expect.equal (refusal facts) (Some(UnknownRelation(condition, other))) ""
+
+                testCase "a relation declared a sub-property of skos:broader in two steps is walked"
+                <| fun () ->
+                    let middle, lowest = concept "linkedTo", concept "kindOfKind"
+
+                    let facts =
+                        [ fact condition (elgTerm "hierarchyRelation") lowest
+                          fact lowest subPropertyOf middle
+                          fact middle subPropertyOf (skosTerm "broader")
+                          fact (concept "c2") lowest (concept "c1") ]
+                        @ (plain |> List.filter (fun found -> found.Property <> skosTerm "broader"))
+
+                    let decision = Evaluation.evaluate (reader facts) context condition (candidateFacts [ "c2" ])
+                    Expect.equal (decision |> Result.map outcomeOf) (Ok P) "c2 is beneath c1 by the named relation and by no skos:broader link."
+
+                testCase "a hierarchical condition with no contract"
+                <| fun () -> Expect.equal (refusal (without (elgTerm "constrainedByContract"))) (Some(NoContract condition)) ""
+
+                testCase "a contract with neither a binding nor a bound scheme"
+                <| fun () ->
+                    let facts = plain |> List.filter (fun found -> found.Property <> vocTerm "boundScheme")
+                    Expect.equal (refusal facts) (Some(NoScheme contract)) ""
+
+                testCase "a member's link to a concept outside the scheme"
+                <| fun () ->
+                    let link = fact (concept "c2") (skosTerm "broader") (concept "o0")
+                    Expect.equal (refusal (link :: plain)) (Some(LinkLeavesScheme(scheme, link))) ""
+
+                testCase "a link whose value is a literal is not read, and leaves nothing"
+                <| fun () ->
+                    let facts = fact (concept "c2") (skosTerm "broader") (Literal("c1", None, None)) :: plain
+                    Expect.equal (Evaluation.evaluate (reader facts) context condition (candidateFacts [ "c2" ]) |> Result.map outcomeOf) (Ok D) "c2 is still not beneath c1."
+
+                testCase "a cycle of one link"
+                <| fun () ->
+                    let facts = fact (concept "c2") (skosTerm "broader") (concept "c2") :: plain
+                    Expect.equal (refusal facts) (Some(Cycle(scheme, skosTerm "broader", concept "c2"))) ""
+
+                testCase "a negation that is not a boolean"
+                <| fun () ->
+                    let value = Literal("yes", None, None)
+                    Expect.equal (refusal (fact condition (elgTerm "negated") value :: plain)) (Some(UnreadableValue(fact condition (elgTerm "negated") value))) ""
+
+                testCase "an exact condition with a required concept reads no scheme, so a cycle in it is not refused"
+                <| fun () ->
+                    let exact = { technology with Matching = ByEquality; Links = technology.Links @ [ "c0", "c3" ] }
+                    Expect.equal (outcome exact [ "c1" ]) (Ok P) "c1 is required, by equality." ]
+
+          testList
+              "Binding resolution"
+              [ testCase "the binding whose scopes are a strict superset wins"
+                <| fun () ->
+                    let facts = bound (binding "wide" schemeA [ emea ] "2026-01-01T00:00:00Z" None @ binding "narrow" schemeB [ emea; uk ] "2026-01-01T00:00:00Z" None)
+                    Expect.equal (resolvedScheme facts [ emea; uk ] march) (Ok(Some schemeB)) "The binding for EMEA and the UK is the more specific."
+                    Expect.equal (resolvedScheme facts [ emea ] march) (Ok(Some schemeA)) "Only the EMEA binding applies in EMEA alone."
+
+                testCase "two bindings with the same scopes are a conflict"
+                <| fun () ->
+                    let facts = bound (binding "one" schemeA [ emea ] "2026-01-01T00:00:00Z" None @ binding "two" schemeB [ emea ] "2026-02-01T00:00:00Z" None)
+                    Expect.equal (resolvedScheme facts [ emea ] march) (Error(ConflictingBindings(contract, [ concept "one"; concept "two" ]))) "A tie is a conflict."
+
+                testCase "two bindings with incomparable scopes are a conflict"
+                <| fun () ->
+                    let facts = bound (binding "one" schemeA [ emea ] "2026-01-01T00:00:00Z" None @ binding "two" schemeB [ uk ] "2026-01-01T00:00:00Z" None)
+                    Expect.isTrue (resolvedScheme facts [ emea; uk ] march |> function Error(ConflictingBindings _) -> true | _ -> false) "Neither is a strict superset."
+
+                testCase "with no applicable binding the contract's bound scheme is used"
+                <| fun () ->
+                    let facts = bound (fact contract (vocTerm "boundScheme") schemeC :: binding "later" schemeA [] "2027-01-01T00:00:00Z" None)
+                    Expect.equal (resolvedScheme facts [] march) (Ok(Some schemeC)) "The binding starts after the time given."
+
+                testCase "a binding is outside its time before its start and at its end, and in it at its start"
+                <| fun () ->
+                    let facts = bound (binding "spring" schemeA [] "2026-03-01T00:00:00Z" (Some "2026-06-01T00:00:00Z") @ [ fact contract (vocTerm "boundScheme") schemeC ])
+                    Expect.equal (resolvedScheme facts [] (march.AddTicks -1L)) (Ok(Some schemeC)) "Before the start."
+                    Expect.equal (resolvedScheme facts [] march) (Ok(Some schemeA)) "At the start, which is included."
+                    Expect.equal (resolvedScheme facts [] (DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero))) (Ok(Some schemeC)) "At the end, which is excluded."
+
+                testCase "an instant in another zone is compared as an instant"
+                <| fun () ->
+                    let facts = bound (binding "spring" schemeA [] "2026-03-01T02:00:00+02:00" None @ [ fact contract (vocTerm "boundScheme") schemeC ])
+                    Expect.equal (resolvedScheme facts [] march) (Ok(Some schemeA)) "02:00 at +02:00 is midnight UTC."
+
+                testCase "a closure ends a binding at its instant"
+                <| fun () ->
+                    let closure =
+                        [ fact (concept "closure") (vocTerm "closesBinding") (concept "open")
+                          fact (concept "closure") (vocTerm "closedAt") (dateTime "2026-02-01T00:00:00Z") ]
+
+                    let facts = bound (binding "open" schemeA [] "2026-01-01T00:00:00Z" None @ closure @ [ fact contract (vocTerm "boundScheme") schemeC ])
+                    Expect.equal (resolvedScheme facts [] march) (Ok(Some schemeC)) "The binding was closed in February."
+
+                testCase "a binding with no scheme is skipped, as LATTICE's resolver skips it"
+                <| fun () ->
+                    let partial = binding "partial" schemeA [] "2026-01-01T00:00:00Z" None |> List.filter (fun found -> found.Property <> vocTerm "bindsScheme")
+                    let facts = bound (partial @ [ fact contract (vocTerm "boundScheme") schemeC ])
+                    Expect.equal (resolvedScheme facts [] march) (Ok(Some schemeC)) "The fallback applies."
+
+                testCase "a time with no zone is refused"
+                <| fun () ->
+                    let facts = bound (binding "unzoned" schemeA [] "2026-01-01T00:00:00" None)
+                    Expect.isTrue (resolvedScheme facts [] march |> function Error(UnreadableValue _) -> true | _ -> false) "Foundation requires a zone."
+
+                testCase "no applicable binding and no bound scheme is NoApplicableBinding"
+                <| fun () ->
+                    let facts = bound (binding "later" schemeA [] "2027-01-01T00:00:00Z" None)
+
+                    let decision = Evaluation.evaluate (reader facts) { At = march; Scopes = Set.empty } condition (candidateFacts [ "c1" ])
+                    Expect.equal (decision |> Result.map outcomeOf) (Ok(U NoApplicableBinding)) "" ]
+
+          testList
+              "The decision from C#"
+              [ testCase "Match calls the function for the decision's case with its evidence"
+                <| fun () ->
+                    let evidence = [ fact question (elgTerm "candidateConcept") (concept "c1") ]
+
+                    let read (decision: Decision) =
+                        decision.Match(
+                            Func<_, _>(fun found -> sprintf "P%d" found.Count),
+                            Func<_, _>(fun found -> sprintf "D%d" found.Count),
+                            Func<_, _, _>(fun reason found -> sprintf "U%s%d" reason.Iri found.Count)
+                        )
+
+                    Expect.equal (read (Permitted evidence)) "P1" ""
+                    Expect.equal (read (Denied [])) "D0" ""
+                    Expect.equal (read (Undetermined(NoHierarchy, evidence))) (sprintf "U%s1" NoHierarchy.Iri) "" ] ]
