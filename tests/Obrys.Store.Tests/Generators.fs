@@ -38,3 +38,95 @@ let asset (name: string) : Asset =
 let assetGen: Gen<Asset> = Gen.oneof [ nameText; repeatedNameText ] |> Gen.map asset
 
 let assetListArb: Arbitrary<Asset list> = Arb.fromGen (Gen.listOf assetGen)
+
+// ---------------------------------------------------------------------------------------------- the SPARQL engine
+
+let private runeGen: Gen<Text.Rune> =
+    Gen.frequency
+        [ 4, Gen.choose (0x20, 0x7E)
+          3, Gen.elements (List.map int (List.ofSeq ":/?#[]@!$&'()*+,;=%-_.~ "))
+          1, Gen.choose (0, 0x1F)
+          2, Gen.choose (0x80, 0x7FF)
+          2, Gen.choose (0x800, 0xD7FF)
+          1, Gen.choose (0xE000, 0xFFFD)
+          2, Gen.choose (0x10000, 0x10FFFF) ]
+    |> Gen.map Text.Rune
+
+/// A string of code points, with the printable ASCII characters, every reserved character, the controls, the rest of the basic plane and the astral planes. It holds no lone surrogate.
+let encodeInput: Gen<string> =
+    Gen.listOf runeGen |> Gen.map (fun runes -> runes |> List.map (fun rune -> rune.ToString()) |> String.concat "")
+
+let encodeInputArb: Arbitrary<string> = Arb.fromGen encodeInput
+
+/// A configuration for the properties that run a query. Each builds a dataset, so the count is smaller.
+let enginePropertyConfig = { FsCheckConfig.defaultConfig with maxTest = 60 }
+
+let private upperOrLower (word: string) : Gen<string> =
+    Gen.listOfLength word.Length (Gen.elements [ true; false ])
+    |> Gen.map (fun flags -> List.zip (List.ofSeq word) flags |> List.map (fun (letter, upper) -> if upper then Char.ToUpperInvariant letter else Char.ToLowerInvariant letter) |> text)
+
+let private space: Gen<string> = Gen.elements [ ""; " "; "  "; "\t"; "\n"; "\r\n"; " \n " ]
+
+/// A prologue and a call of the built-in over ?x, in a spelling the engine reads as the built-in.
+let builtInCall: Gen<string * string> =
+    gen {
+        let! keyword = upperOrLower "ENCODE_FOR_URI"
+        let! before = space
+        let! local = upperOrLower "ENCODE_FOR_URI"
+        let! prefix = Gen.elements [ "fn"; "f"; "xp"; "" ]
+
+        return!
+            Gen.elements
+                [ "", keyword + before + "(?x)"
+                  "", "<http://www.w3.org/2005/xpath-functions#encode-for-uri>" + before + "(?x)"
+                  "", "<http://www.w3.org/ns/sparql#" + local + ">" + before + "(?x)"
+                  "PREFIX " + prefix + ": <http://www.w3.org/2005/xpath-functions#> ", prefix + ":encode-for-uri" + before + "(?x)"
+                  "", "CALL(<http://www.w3.org/2005/xpath-functions#encode-for-uri>," + before + "?x)" ]
+    }
+
+/// Text that holds the words of the built-in without calling it, for a string literal and a comment.
+let decoy: Gen<string> =
+    Gen.elements
+        [ "ENCODE_FOR_URI(?x)"
+          "<http://www.w3.org/2005/xpath-functions#encode-for-uri>"
+          "fn:encode-for-uri(?x)"
+          "encode_for_uri"
+          "CALL(<http://www.w3.org/2005/xpath-functions#encode-for-uri>, ?x)"
+          "plain words"
+          "" ]
+
+/// The queries a call of a function over ?x sits in. Each is valid over the seed.
+let queryShapes: (string -> string -> string -> string) list =
+    [ fun call note decoyText -> "SELECT ?e WHERE { <urn:s1> s:label ?x . BIND(CONCAT(\"" + decoyText + "\", " + call + ") AS ?e) }" + note
+      fun call note _ -> "SELECT ?s WHERE { ?s s:label ?x . FILTER(" + call + " = \"Los%20Angeles\") }" + note
+      fun call note _ -> "SELECT ?s (" + call + " AS ?e) WHERE { ?s s:label ?x }" + note
+      fun call note _ -> "SELECT ?s WHERE { ?s s:label ?x } ORDER BY " + call + note
+      fun call note decoyText -> "SELECT ?s WHERE { ?s s:label ?x FILTER NOT EXISTS { ?s s:kind ?k FILTER(CONCAT(\"" + decoyText + "\", " + call + ") = \"zz\") } }" + note ]
+
+let private prefixSeed = "PREFIX s: <urn:seed:> "
+
+/// A query holding one call of the built-in in some spelling, with a comment and a string that hold its words.
+let queryWithBuiltIn: Gen<string * string> =
+    gen {
+        let! prologue, call = builtInCall
+        let! shape = Gen.elements queryShapes
+        let! decoyText = decoy
+        let! comment = decoy
+        let! lead = space
+        // The text of a comment runs to the end of its line, so the line break is part of it.
+        let note = lead + "# " + comment + "\n"
+        // The same query with the call written as our own function, which no replacement is needed for.
+        let own = "<urn:obrys:fn:encode-for-uri>(?x)"
+        return prefixSeed + prologue + shape call note decoyText, prefixSeed + shape own note decoyText
+    }
+
+/// A query with no call of the built-in, holding its words in a string and a comment and spaced as the generator pleases.
+let queryWithoutBuiltIn: Gen<string> =
+    gen {
+        let! function' = Gen.elements [ "STR(?x)"; "STRLEN(?x)"; "UCASE(?x)"; "LCASE(?x)"; "CONCAT(?x, \"!\")"; "COALESCE(?nope, ?x)" ]
+        let! shape = Gen.elements queryShapes
+        let! decoyText = decoy
+        let! comment = decoy
+        let! lead = space
+        return prefixSeed + shape function' (lead + "# " + comment + "\n") decoyText
+    }

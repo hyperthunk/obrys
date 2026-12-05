@@ -7,9 +7,20 @@
     <EnableExpectoTestingPlatformIntegration>true</EnableExpectoTestingPlatformIntegration>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="Repository.fs" />
     <Compile Include="Generators.fs" />
+    <Compile Include="SpikeCases.fs" />
+    <Compile Include="EngineHarness.fs" />
     <Compile Include="StoreTests.fs" />
     <Compile Include="ModelTests.fs" />
+    <Compile Include="SpikeCaseTests.fs" />
+    <Compile Include="SpellingTests.fs" />
+    <Compile Include="EngineProperties.fs" />
+    <Compile Include="RefusalTests.fs" />
+    <Compile Include="UpstreamTests.fs" />
+    <Compile Include="LayerTests.fs" />
+    <Compile Include="PinTests.fs" />
+    <Compile Include="RegistrationTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />

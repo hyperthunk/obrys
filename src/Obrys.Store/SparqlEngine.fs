@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The one entry point to the SPARQL engine (OB-KDR-006, decisions 1, 5 and 6). Every query and update runs here and nowhere else. Each one is replaced, parsed, checked and then evaluated, or refused with a value.
+///
+/// No engine type crosses this module's signatures. A dataset is held in memory. Persistence is a later decision.
+module internal Obrys.Store.SparqlEngine
+
+open System
+open VDS.RDF
+open VDS.RDF.Parsing
+open VDS.RDF.Query
+open VDS.RDF.Query.Datasets
+open VDS.RDF.Update
+open Obrys.Store.Check
+
+/// An RDF term. A literal's datatype is absent for a simple literal, an xsd:string literal and a language-tagged one.
+type Term =
+    | Iri of string
+    | Literal of lexical: string * language: string option * datatype: string option
+    | Blank of string
+
+type Triple = { Subject: Term; Predicate: Term; Object: Term }
+
+/// A triple and the graph it is in, which is absent for the default graph.
+type Quad = { Graph: string option; Triple: Triple }
+
+/// What a query gives. A solution holds the variables that are bound. An unbound variable is absent.
+type QueryResult =
+    | Solutions of variables: string list * rows: Map<string, Term> list
+    | Answer of bool
+    | Triples of Triple list
+
+/// Why a query or update did not run or did not finish.
+type Failure =
+    /// The engine's parser refused the text.
+    | ParseFailed of message: string
+    /// The tokeniser's position for a call did not hold the text expected there, so nothing was cut and nothing ran.
+    | NotReplaced of message: string
+    /// The check found something the engine would get wrong or must not be asked to do. Nothing ran.
+    | Refused of reasons: Hit list
+    /// The engine raised an RDF exception while evaluating.
+    | EvaluationFailed of message: string
+
+/// The dataset the engine evaluates over, held in memory. One dataset belongs to one thread at a time.
+[<Sealed>]
+type Dataset() =
+    let store = new TripleStore()
+    let dataset = new InMemoryDataset(store, false)
+
+    member internal _.Engine: ISparqlDataset = dataset
+    member internal _.Flush() : unit = dataset.Flush()
+
+    member internal _.Graphs: IGraph list = store.Graphs |> Seq.toList
+
+let private xsdString = "http://www.w3.org/2001/XMLSchema#string"
+
+let private toTerm (node: INode) : Result<Term, string> =
+    match node with
+    | :? ILiteralNode as literal ->
+        let language = Option.ofObj literal.Language |> Option.filter (fun found -> found <> "")
+
+        let datatype =
+            match language, Option.ofObj literal.DataType with
+            | Some _, _ -> None
+            | None, Some found when found.OriginalString <> xsdString -> Some found.OriginalString
+            | None, _ -> None
+
+        // The engine's own ENCODE_FOR_URI gives a literal with no text, and that must never pass for a value.
+        match Option.ofObj literal.Value with
+        | Some lexical -> Ok(Literal(lexical, language, datatype))
+        | None -> Error "The engine gave a literal with no text."
+    | :? IUriNode as iri -> Ok(Iri iri.Uri.OriginalString)
+    | :? IBlankNode as blank -> Ok(Blank blank.InternalID)
+    | other -> Error(sprintf "A node of kind %s has no term." (other.GetType().Name))
+
+let private all (results: Result<'a, string> list) : Result<'a list, string> =
+    List.foldBack
+        (fun next collected ->
+            match next, collected with
+            | Ok value, Ok values -> Ok(value :: values)
+            | Error reason, _
+            | _, Error reason -> Error reason)
+        results
+        (Ok [])
+
+let private toTriple (triple: VDS.RDF.Triple) : Result<Triple, string> =
+    match toTerm triple.Subject, toTerm triple.Predicate, toTerm triple.Object with
+    | Ok subject, Ok predicate, Ok object -> Ok { Subject = subject; Predicate = predicate; Object = object }
+    | Error reason, _, _
+    | _, Error reason, _
+    | _, _, Error reason -> Error reason
+
+let private toRow (result: ISparqlResult) : Result<Map<string, Term>, string> =
+    result.Variables
+    |> Seq.filter result.HasBoundValue
+    |> Seq.toList
+    |> List.map (fun name -> toTerm result[name] |> Result.map (fun term -> name, term))
+    |> all
+    |> Result.map Map.ofList
+
+let private toQueryResult (result: obj) : Result<QueryResult, string> =
+    match result with
+    | :? SparqlResultSet as set when set.ResultsType = SparqlResultsType.Boolean -> Ok(Answer set.Result)
+    | :? SparqlResultSet as set ->
+        Seq.toList set
+        |> List.map toRow
+        |> all
+        |> Result.map (fun rows -> Solutions(Seq.toList set.Variables, rows))
+    | :? IGraph as graph -> graph.Triples |> Seq.toList |> List.map toTriple |> all |> Result.map Triples
+    | other -> Error(sprintf "The engine gave a result of kind %s." (other.GetType().Name))
+
+let private syntax = SparqlQuerySyntax.Extended
+
+/// Parses text as it stands and gives the hits left in it. Nothing is replaced and nothing runs.
+let inspectQuery (text: string) : Result<Hit list, Failure> =
+    EncodeForUri.ensureRegistered ()
+
+    try
+        Ok(checkQuery (SparqlQueryParser(syntax).ParseFromString text))
+    with :? RdfParseException as error ->
+        Error(ParseFailed error.Message)
+
+/// Parses an update as it stands and gives the hits left in it. Nothing is replaced and nothing runs.
+let inspectUpdate (text: string) : Result<Hit list, Failure> =
+    EncodeForUri.ensureRegistered ()
+
+    try
+        Ok(checkUpdate (SparqlUpdateParser(syntax).ParseFromString text))
+    with :? RdfParseException as error ->
+        Error(ParseFailed error.Message)
+
+/// Replaces each call of the built-in in a text, in the syntax the engine parses it in. Nothing is parsed or run.
+let replaceCalls (text: string) : Replacement.Outcome =
+    EncodeForUri.ensureRegistered ()
+    Replacement.apply syntax text
+
+/// Replaces the calls of the built-in in a text, then parses it.
+let private replaced (text: string) (parse: string -> Result<'parsed, Failure>) : Result<'parsed, Failure> =
+    match replaceCalls text with
+    | Replacement.NotTokenised message -> Error(ParseFailed message)
+    | Replacement.SpanMismatch message -> Error(NotReplaced message)
+    | Replacement.Replaced(changed, _) -> parse changed
+
+/// Runs a query. The text is replaced, parsed and checked first, and a query the check refuses does not run.
+let runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
+    replaced text (fun changed ->
+        try
+            let parsed = SparqlQueryParser(syntax).ParseFromString changed
+
+            match checkQuery parsed with
+            | [] ->
+                use processor = new LeviathanQueryProcessor(dataset.Engine)
+
+                processor.ProcessQuery parsed
+                |> toQueryResult
+                |> Result.mapError EvaluationFailed
+            | hits -> Error(Refused hits)
+        with
+        | :? RdfParseException as error -> Error(ParseFailed error.Message)
+        | :? RdfException as error -> Error(EvaluationFailed error.Message))
+
+/// Runs an update. The text is replaced, parsed and checked first, and an update the check refuses does not run.
+let runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
+    replaced text (fun changed ->
+        try
+            let parsed = SparqlUpdateParser(syntax).ParseFromString changed
+
+            match checkUpdate parsed with
+            | [] ->
+                LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
+                dataset.Flush()
+                Ok()
+            | hits -> Error(Refused hits)
+        with
+        | :? RdfParseException as error -> Error(ParseFailed error.Message)
+        | :? RdfException as error -> Error(EvaluationFailed error.Message))
+
+/// Every quad in the dataset, in no stated order.
+let quads (dataset: Dataset) : Result<Quad list, string> =
+    dataset.Graphs
+    |> List.collect (fun graph ->
+        let name =
+            match Option.ofObj graph.Name with
+            | None -> None
+            | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
+            | Some other -> Some(string other)
+
+        graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found })))
+    |> all
+
+/// The query the probe runs. A constant, never built from a value (PRI-55).
+[<Literal>]
+let private probeQuery = "SELECT ?e WHERE { BIND(ENCODE_FOR_URI(\"a b/c:d\") AS ?e) }"
+
+/// The parts of a literal the engine gave, each absent where the engine gave null.
+type UpstreamLiteral = { Lexical: string option; Language: string option }
+
+/// What the engine's own ENCODE_FOR_URI gives for the text a b/c:d, run as the engine would run it with no replacement and no check. It is absent if the engine gave no literal. Nothing else in Obrys may do this.
+///
+/// It exists so that a test can say when the replacement can go. The engine returns a literal with no text and the partly encoded text as its language tag, and a corrected release makes the test that pins this fail (technical debt, OB-KDR-006).
+let upstreamEncodeForUri () : Result<UpstreamLiteral option, Failure> =
+    EncodeForUri.ensureRegistered ()
+
+    try
+        use processor = new LeviathanQueryProcessor(Dataset().Engine)
+
+        match processor.ProcessQuery(SparqlQueryParser(syntax).ParseFromString probeQuery) with
+        | :? SparqlResultSet as set ->
+            Ok(
+                Seq.tryHead set
+                |> Option.bind (fun row -> if row.HasBoundValue "e" then Some row["e"] else None)
+                |> Option.bind (fun node ->
+                    match node with
+                    | :? ILiteralNode as literal -> Some { Lexical = Option.ofObj literal.Value; Language = Option.ofObj literal.Language }
+                    | _ -> None)
+            )
+        | other -> Error(EvaluationFailed(sprintf "The engine gave a result of kind %s." (other.GetType().Name)))
+    with
+    | :? RdfParseException as error -> Error(ParseFailed error.Message)
+    | :? RdfException as error -> Error(EvaluationFailed error.Message)
