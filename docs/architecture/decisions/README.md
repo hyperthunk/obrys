@@ -6,9 +6,9 @@ A decision that shapes the architecture, the model or the toolchain is recorded 
 
 | ID | Decision | Status |
 |---|---|---|
-| [OB-KDR-001](OB-KDR-001-licences.md) | Code under MPL-2.0, documents and the ontology under CC-BY-SA-4.0, contributions by sign-off | Accepted, 2026-12-03 |
+| [OB-KDR-001](OB-KDR-001-licences.md) | Code and the ontology's extracted files under MPL-2.0, documents under CC-BY-SA-4.0, contributions by sign-off | Accepted, 2026-12-03 |
 | [OB-KDR-002](OB-KDR-002-repository-layout-and-toolchain.md) | The repository's layout, F# and C# on .NET 10, LATTICE at a pinned release, and Вивід for the index and the board | Accepted, 2026-12-03 |
 | [OB-KDR-003](OB-KDR-003-web-layer-and-language-boundary.md) | The web layer in C# on ASP.NET Core with Razor components, behind an F# application layer | Accepted, 2026-12-04 |
 | [OB-KDR-004](OB-KDR-004-lattice-compilers-and-generated-files.md) | LATTICE's compilers run at design time from the pinned release, and their output is committed | Accepted, 2026-12-04 |
 | [OB-KDR-005](OB-KDR-005-testing.md) | Properties and models first, on Expecto and FsCheck 3, with MSTest for pages and NSubstitute for C# | Accepted, 2026-12-04 |
-| [OB-KDR-006](OB-KDR-006-dotnetrdf.md) | dotNetRDF's core package holds the graph and runs LATTICE's compiled SPARQL, behind the store, with a transitive pin and a rewrite of one faulty function | Proposed, 2026-12-05 |
+| [OB-KDR-006](OB-KDR-006-dotnetrdf.md) | dotNetRDF's core package holds the graph and runs LATTICE's compiled SPARQL, behind the store, with a transitive pin and a function of our own in place of one faulty built-in | Accepted, 2026-12-05 |

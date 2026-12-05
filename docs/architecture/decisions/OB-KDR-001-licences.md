@@ -31,7 +31,7 @@ Obrys is meant to be used and contributed to. It builds on LATTICE, whose code i
 
 ## Addendum, 2026-12-05: the ontology follows LATTICE's split
 
-**Status:** Proposed, 2026-12-05
+Accepted by the maintainer, 2026-12-05.
 
 The Context above says LATTICE's ontologies are under CC-BY-SA-4.0. That was wrong. At LATTICE's `main` a module's README, which is the literate source of its ontology, carries CC-BY-SA-4.0, and the Turtle extracted from it carries MPL-2.0, written by the extractor as each file's first line.
 
@@ -47,5 +47,3 @@ Consequences.
 - One text is published under two licences: a block in a README under CC-BY-SA-4.0 and the same block in a Turtle file under MPL-2.0. We are the author of both, so each is ours to grant. A contributor's sign-off covers both, since a change to a README is a change to the files extracted from it.
 - A reader who takes the Turtle owes what MPL-2.0 asks, a changed file published under the same licence, and not the share-alike of the documents.
 - No ontology file exists yet, so nothing is relicensed.
-
-On acceptance the root README's licence line is changed to say the same.

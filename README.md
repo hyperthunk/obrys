@@ -26,7 +26,7 @@ The .NET SDK named in `global.json` is all a build needs. From the root, run `do
 
 ## Licences
 
-Code is under [MPL-2.0](LICENSES/MPL-2.0.txt). Documents and the ontology are under [CC-BY-SA-4.0](LICENSES/CC-BY-SA-4.0.txt). Each file says which in an SPDX header, or `REUSE.toml` says it for a file that cannot carry one. LATTICE's ontologies are fetched at a pinned release and keep their own licence.
+Code is under [MPL-2.0](LICENSES/MPL-2.0.txt), and so are the ontology's files extracted from a module's README. Documents, a module's README among them, are under [CC-BY-SA-4.0](LICENSES/CC-BY-SA-4.0.txt). Each file says which in an SPDX header, or `REUSE.toml` says it for a file that cannot carry one. LATTICE's ontologies are fetched at a pinned release and keep their own licence.
 
 ## Contributing
 

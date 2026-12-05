@@ -2,7 +2,7 @@
 
 # OB-KDR-006: dotNetRDF holds the graph in memory and runs LATTICE's compiled SPARQL
 
-**Status:** Proposed, 2026-12-05
+**Status:** Accepted, 2026-12-05
 **Date:** 2026-12-05
 **Related:** [OB-KDR-002](OB-KDR-002-repository-layout-and-toolchain.md), [OB-KDR-004](OB-KDR-004-lattice-compilers-and-generated-files.md), [OB-KDR-005](OB-KDR-005-testing.md)
 **Answers:** OB-Q1 and OB-Q3 of the [foundations plan](../../developer/plans/foundations.md)
