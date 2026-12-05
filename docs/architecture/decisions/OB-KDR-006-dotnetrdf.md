@@ -34,7 +34,11 @@ Transitive packages resolved on .NET 10: AngleSharp 1.4.0, HtmlAgilityPack 1.12.
 
 **Advisory history.** The registry records no advisory against `dotNetRdf.Core` 3.5.2. The audit reports one transitive advisory, moderate, GHSA-pgww-w46g-26qg against AngleSharp 1.4.0, which the package asks for as a minimum. With AngleSharp 1.11.0 referenced the audit reports nothing, and the spike below still ran. Under `Directory.Build.props` as it stands, a restore with `dotNetRdf.Core` and no pin fails. We have not read the advisory's text, so whether Obrys would reach the fault is not known, and the pin does not depend on it.
 
-AngleSharp and HtmlAgilityPack parse HTML, for RDFa and for HTML responses. Obrys parses Turtle, TriG and SPARQL. Both stay on the disk and in the audit without being called.
+**What the pin was checked against, 2026-12-05.** The shipped assembly refers to one member of AngleSharp, `AngleSharp.Text.CharExtensions.IsDigit(char)`, called from one line of the Turtle helper. Its source is the same in 1.4.0 and 1.11.0, and it resolves with the same signature in both. With the 1.11.0 assembly put in place of 1.4.0 under an assembly compiled against 1.4.0, 135 of dotNetRDF's own parser and writer tests gave the same totals as on 1.4.0, 134 passed and 1 skipped for needing a remote fetch. Its separate RDFa suite was not run, since it fetches its manifest from a host we could not reach.
+
+AngleSharp's changelog gives the advisory as a fault in parsing `annotation-xml` elements, fixed in 1.5.0. dotNetRDF never asks AngleSharp to parse, so the fault is not reachable through it on either version. The pin stands because the audit fails the restore whether or not the fault can be reached.
+
+Parsing Turtle or TriG in their current syntaxes and running queries and updates does not load AngleSharp. Writing Turtle, TriG or Notation 3 does. RDFa and HTML go through HtmlAgilityPack, which Obrys does not call.
 
 ## The rewrite, as spiked on 2026-12-05
 
@@ -52,12 +56,40 @@ Two things the spike showed that the build must respect.
 - **The query path and the update path hand over different algebra.** A query's `BIND` arrives as an `Extend`. An update's `WHERE` arrives as a basic graph pattern that holds the `BIND` and `FILTER` as patterns, and a rewrite that walks operators alone leaves it untouched with no error.
 - **The update processor catches any exception from an optimiser and continues.** Decision 6 follows from this.
 
-Not spiked: the function in `ORDER BY`, `HAVING`, a projection, a sub-query, `EXISTS`, a `DELETE` or `INSERT` template, and a property path's filter. Each needs a test before a compiled query that uses it runs.
+### Every position, spiked 2026-12-05
+
+A second spike ran 262 cases, 228 queries and 34 updates, each with no rewrite and with a rewrite extended until it reached every position it could. With the rewrite, 261 gave the expected value or a refusal. The one that did not holds no call to the function and fails on the engine alone, by a defect LATTICE's store findings already record.
+
+| Position | Reached |
+|---|---|
+| projection, `BIND`, `FILTER`, in `OPTIONAL`, `UNION`, `GRAPH`, `MINUS`, a nested group, beside a property path | yes |
+| `EXISTS` and `NOT EXISTS` | yes, only by changing the parsed pattern in place, since the engine builds its algebra at run time with no optimiser |
+| a sub-query's projection, `BIND` and `FILTER`, in a query and in an update | yes. In an update it needs the rewrite on the processor's options as well as on the command set |
+| an aggregate's argument | yes, each aggregate class rebuilt by hand |
+| the XPath form of the function | yes, by a second class |
+| `ASK`, `CONSTRUCT`, `DESCRIBE`, with `LIMIT`, `OFFSET`, `DISTINCT` | yes, by rebuilding two further pattern classes |
+| a `GROUP BY` expression, `HAVING`, `ORDER BY`, of a query or a sub-query | **no**. The engine evaluates these from the query object, whose fields are not settable, and never from the algebra a rewrite is given. 18 cases are refused |
+
+An argument that is not a string literal is an error in both forms, as the specification has it, and the result is a simple literal.
+
+**The rewrite runs only where the caller wires it.** Each of these was run and gave the engine's wrong answer in silence.
+
+- a query processor made with default options, with algebra optimisation off, or with a null optimiser list
+- `IGraph.ExecuteQuery`, `InMemoryManager.Query` and the explaining processor, which make their own processor
+- an update with the rewrite on one of its two lists and not the other
+- an update's commands processed one at a time, and `TripleStore.ExecuteUpdate`, which does that
+
+A check made before a query is handed over, which builds the algebra as the engine will and lists any call left unrewritten, saw each of these when given the same wiring.
+
+**What this means for decisions 5 and 6.** The rewrite can be made consistent only under three conditions, each a test: one function in `Obrys.Store` is the only caller of the engine, it runs the check before every query and update and refuses on any call left, and no query Obrys runs uses the function in `GROUP BY`, `HAVING` or `ORDER BY`. The rewrite is about four hundred lines that follow the engine's internal classes, so an engine update can break it, and the check is what would say so.
+
+**An alternative the spike raises, not yet tried.** A function of our own under an IRI, registered with the engine as an extension function, is evaluated by the engine's ordinary path in every position, the three above included, with no walk of the algebra. The call would be replaced where LATTICE's compiled files are generated or loaded, and the check would refuse any query that still names the built-in. Whether that replacement can be made on the parsed query and not on its text is the open point.
 
 ## Consequences
 
 - One third-party package enters a source project, with eleven transitive packages, of which five are third-party.
 - The store carries a rewrite that a later dotNetRDF release makes unnecessary, and a test that says when.
+- The spike met engine defects that have nothing to do with this function, among them a `BIND` that does not see a `VALUES` block before it, which LATTICE's findings record. OB-Q4 is therefore a condition of OB-4 and not a formality.
 - A defect in the engine is a defect in a decision Obrys reports. LATTICE's conformance cases are the measure, run on this engine before OB-4 relies on it.
 - The graph is in memory. Persistence, and with it concurrency and isolation, is a later decision.
 
