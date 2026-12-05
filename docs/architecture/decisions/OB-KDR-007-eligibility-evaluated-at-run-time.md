@@ -50,7 +50,8 @@ A probe of 2026-12-05 ran the nested decision expression of LATTICE's compiled q
 
 ## Open
 
-- How complete LATTICE's conformance corpus is for hierarchical conditions, to be read from LATTICE's sources. Where it is thin, the Python tests of the compiler and the reference evaluator are carried over as data.
+- **LATTICE's engine-neutral corpus is thin**, read from its sources on 2026-12-05. Four eligibility cases give eight decisions, one of them hierarchical, with no diagnostic, no scoped or timed binding and nothing for the laws on exclusions alone, flat schemes, readings, closures or set comparison. The semantics are tested well, in Python, by about 195 tests of the compilers and 81 of the reference evaluator, whose sweeps already write their inputs as Turtle. A corpus another implementation runs as data is better made in LATTICE, where the manifest and the runner are, and it needs three decisions there: how an expected diagnostic and an expected refusal are written, how a case states its resolution time and scope, and whether a diagnostic is compared. Until it exists, decision 6 rests on agreement with the compiled query over graphs we generate, and on the four cases.
+- LATTICE's reference evaluator decides from values already read and has no plan, and its compiler's plan reads the graph and has no evaluator. The two together are the model for decisions 2 and 3. The reasons for Undetermined exist today only in the compiled query's rows.
 
 ## Answered by the maintainer, 2026-12-05
 
