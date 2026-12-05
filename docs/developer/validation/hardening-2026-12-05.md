@@ -29,4 +29,4 @@ Not shown: a low or moderate advisory, since the three faults used one high advi
 
 Each commit was read with `git ls-remote` against the action's repository. Both tags are lightweight, so the tag's identifier is the commit. Dependabot's `github-actions` updates move a pinned commit and its version comment together.
 
-The workflow's result on both systems is recorded in the status record once the run finishes.
+The workflow passed on `ubuntu-latest` and `windows-latest` at commit `ed06c2c`, read from the commit's check runs.
