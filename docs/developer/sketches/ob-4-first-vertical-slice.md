@@ -2,81 +2,101 @@
 
 # OB-4, the first vertical slice: sketch
 
-**Status:** a sketch, 2026-12-05, for the maintainer's review. Nothing here is decided.
-**Slice:** OB-4 of the [foundations plan](../plans/foundations.md). It depends on OB-3, which gives the pinned LATTICE release, and on [OB-KDR-006](../../architecture/decisions/OB-KDR-006-dotnetrdf.md).
+**Status:** a sketch, cut again on 2026-12-05 around [OB-KDR-007](../../architecture/decisions/OB-KDR-007-eligibility-evaluated-at-run-time.md), for the maintainer's review. The answers the maintainer gave that day are recorded below as decided. The rest is proposed.
+**Slice:** OB-4 of the [foundations plan](../plans/foundations.md), proposed here as four slices.
 
 ## What the slice must show
 
-Obrys rests on one claim. A standard written as clauses, with an Eligibility profile bound to evidence in an asset graph, gives each asset a decision of Permitted, Denied or Undetermined, with the evidence the decision read, using LATTICE's layers and compilers and nothing invented beside them. OB-4 tests that claim on the smallest case that can fail in each of the three ways.
+Obrys rests on one claim. A standard written as clauses, whose criteria are held as data in LATTICE's Eligibility terms and name concepts of vocabularies a deployment loads, gives each asset a decision of Permitted, Denied or Undetermined, with the evidence the decision read and the reason where it is Undetermined. The criteria and the vocabularies arise while the application runs, so the decision is reached by a plan and an evaluator in F# and by no step of a build. OB-4 tests that claim on the smallest case that can fail in each way.
 
 ## The case
 
-One standard with one clause, for example "an application that holds personal data runs on a technology whose support has not ended". Twenty invented assets, chosen so that each decision value has several subjects and each has a different reason.
+One standard with one clause, for example "an application runs on a relational database, and not on one whose vendor has ended support". The clause holds one condition that matches by hierarchy, with a required concept and an excluded one beneath it. One small vocabulary of technology types that we ship, about a dozen concepts, and one concept that only the fixture's deployment adds, beneath one of ours. Twenty invented assets.
 
-| Decision | Reasons the twenty assets cover |
+| Decision | What the twenty assets cover |
 |---|---|
-| Permitted | holds personal data on a supported technology. Holds none, so the clause does not apply |
-| Denied | holds personal data on a technology past its end of support, on one or on several |
-| Undetermined | the data classification is absent. The technology's end of support is absent. The application names no technology |
+| Permitted | typed by the required concept. Typed by a concept beneath it, ours and the deployment's |
+| Denied | typed by the excluded concept or one beneath it. Typed by a concept of the scheme outside the required one |
+| Undetermined | no type. Several types. A type outside the scheme. A type joined to nothing in it. A type strictly above the exclusion |
 
-Undetermined is the value the slice exists for. A model that folds an absent fact into Denied or Permitted is the fault OB-4 is built to find.
+Each row of Undetermined has its own reason, and the test names it. A model that folds an absent fact into Denied or Permitted is the fault OB-4 is built to find.
+
+The clause of the first sketch, about personal data and end of support, needs an evidence binding of several steps and a date. The maintainer agreed that the first plan covers concept conditions and a single candidate, with evidence bindings next, so that clause moves to slice OB-4c.
 
 ## The pieces
 
 | Piece | Written by | Kept in |
 |---|---|---|
-| the applied ontology: application, technology, their classifications, the runs-on relation | us | `ontology/obrys/`, see question 1 |
-| the clause, as a library clause of a standard | us, in LATTICE's terms for clauses | the same |
-| the Eligibility profile and its evidence binding | us | the same |
-| the compiled SPARQL for the profile | LATTICE's eligibility compiler, at design time | committed, with a regeneration check (OB-KDR-004) |
+| the module for governing instruments: a standard, a policy, guidance, a pattern, a principle, and their clauses | us, as a literate README in LATTICE's terms | `ontology/`, a module of its own |
+| the module for an enterprise's data as it bears on architecture: application, technology, the relation between them, the property that types an asset | us, as a literate README | `ontology/`, a module of its own |
+| the vocabulary of technology types, with its scheme contract and binding | us, as data a deployment loads | fixtures now. Where a shipped vocabulary lives is with the storage decision |
+| the extracted Turtle | LATTICE's extractor, run from the pinned tree | committed, with a regeneration check |
+| the plan and the evaluator, behind one interface | F#, by OB-KDR-007 | a project of their own under `src/` |
+| what the evaluator reads the graph through | F#, implemented by `Obrys.Store` | the interface in the new project, see question 1 |
+| the oracle: LATTICE's compiled SPARQL for the fixture's condition | LATTICE's compiler, at design time | committed, with a regeneration check (OB-KDR-004) |
 | the twenty assets | us, as Turtle | `tests/` fixtures |
-| loading, evaluation and the decision type | F#, in `Obrys.Store` and `Obrys.Domain` | `src/` |
 
-The terms of LATTICE's layers the ontology builds on are read from the pinned release once OB-3 has fetched it, and the index is asked for each with `--kind term` before one is declared. This sketch names none of them from memory.
+Every term of LATTICE's that the modules and fixtures use is read from LATTICE and asked of the index with `--kind term` before it is written. This sketch names none from memory.
+
+## The plan and the evaluator
+
+LATTICE splits this work across two pieces, read on 2026-12-05. Its compiler's plan module reads the graph and builds a plan for a condition or a profile, and has no evaluator. Its reference evaluator decides from values already read, and has no plan. The two together are the model.
+
+- **The plan.** Read a condition. Resolve its scheme contract to a scheme for the time and scopes given, by LATTICE's rule: the binding whose scopes are a strict superset wins, a tie is a conflict, and no applicable binding falls back to the contract's bound scheme. Read the walked relation. Refuse a scheme whose relation holds a cycle, and one whose links leave its members. Hold the required and excluded concepts, the strategy, and whether the scheme has any link of the relation.
+- **The evaluator.** Given a plan and a candidate, decide by LATTICE's table: an absent candidate, several, one outside the scheme, or no scheme, is Undetermined with its reason. A match of an exclusion is Denied. A concept strictly above an exclusion and otherwise admitted is Undetermined. A scheme with no link of the relation and a candidate not named is Undetermined. A match of a required concept is Permitted. Anything else is Denied.
+- **The walk.** Ancestors by the relation, breadth first with a visited set, over asserted triples of the union of the graphs, ignoring an object that is not an IRI. The graph API spike showed this agrees with a hand-written oracle in every case and what a caller must do to keep it so.
+- **Interpreted or kept.** A plan is built once for a version of a criterion, its resolved binding and its vocabulary, and kept until one of them changes. Whether the kept thing is the plan or a function made from it is decided by measurement and changes no result.
 
 ## Tests, by OB-KDR-005
 
-- **The example.** The twenty assets give the expected decision for each subject, and each decision names the evidence it read.
-- **A property over generated graphs.** A generator builds asset graphs from a small model of the case, in which the expected decision is computed by a few lines of F#. The compiled query must agree with the model for every generated graph. This is where a fault in the engine or the binding shows.
-- **Laws.** The order of triples does not change a decision. Adding an asset that the clause does not apply to changes no other asset's decision. Removing a fact a decision read moves it to Undetermined and never to Permitted.
-- **The regeneration check.** The committed SPARQL equals what the compiler writes from the committed profile.
+- **The example.** The twenty assets give the expected decision, evidence and reason for each.
+- **A model.** A few lines of F# decide from sets and a parent map. A generator builds schemes, as trees, diamonds, flat schemes and schemes with a deployment's additions, with conditions and candidates. The evaluator agrees with the model on every generated case. A shrinker of our own removes assets, then concepts, then links.
+- **The oracle.** For the fixture's condition the committed compiled query, run through `Obrys.Store`'s entry point, agrees with the evaluator on every generated graph. A difference is read against the engine's recorded defects before either is called wrong. The spikes showed the query's form for "at or beneath" right, and its form for "above" wrong where the relation has a cycle, which the plan refuses.
+- **Laws.** The order of triples changes no decision. Adding a concept beneath a required one changes no decision of a candidate that was not typed by it. Adding a concept beneath an excluded one changes nothing above the exclusion that was already Undetermined. Removing a fact a decision read never moves it to Permitted. A cyclic scheme is refused and never evaluated.
+- **LATTICE's cases.** The four eligibility cases of its conformance corpus, read from the pinned tree, give their expected decisions. Its fuller corpus is taken when a release carries it.
+- **One code path.** A test calls the function a page would call to try a criterion, and shows it is the function an evaluation calls.
 
-## Design questions
+## Proposed slices
 
-Answered by the maintainer, 2026-12-05.
+| Slice | Delivers | Needs |
+|---|---|---|
+| OB-4a | the new project with the interface, the plan and the evaluator for concept conditions with exact, set and hierarchical matching and a single candidate, the graph reader implemented by `Obrys.Store`, the model, the generators with their shrinker, and the laws, over fixtures written by hand in LATTICE's terms | OB-3a. Not OB-3, since the fixtures name LATTICE's terms by IRI and need no fetched tree |
+| OB-4b | the two modules as literate READMEs with their extracted Turtle and its check, the vocabulary with its contract and binding, the twenty assets, the oracle with its check, and LATTICE's four cases | OB-3, and from LATTICE a release in which the versioning task and the catalog run over another project's root |
+| OB-4c | evidence bindings, so an asset is read directly and not posed as a question, and the clause about personal data and end of support | OB-4b |
+| OB-4d | profiles, with several conditions under all-required and any-sufficient | OB-4c |
 
-**1. Literate from the start.** The ontology is written as literate READMEs and the Turtle is built by LATTICE's extractor, run from the pinned tree. The spike showed the extractor runs outside a LATTICE checkout, and its MPL-2.0 header agrees with OB-KDR-001's addendum. Until LATTICE takes the link base from the project, a README of ours holds no relative link.
+OB-4a can start now. It is where most of the risk is, and it waits on nothing outside this repository.
 
-**2. Separate modules.** The ontology of governing instruments, which covers a standard, a policy, guidance, a pattern and a principle, is its own module. The ontology that describes an enterprise's data as it bears on its architecture is another. A standard never becomes part of the asset model.
+## Decided by the maintainer, 2026-12-05
 
-**3. Generated files are committed.** The compiled SPARQL and the extracted Turtle are committed, so that a release tag names them and a reader, a person or an agent, can be given them. Leaning for the place, not yet confirmed: a `generated` folder beside the profile, owned by the regeneration check, never under `src/`.
+- The ontology is literate from the start, built by LATTICE's extractor from the pinned tree, with no relative link in a README until LATTICE takes the link base from the project.
+- Governing instruments and the enterprise's data are separate modules.
+- Generated files, the extracted Turtle and the oracle's query, are committed.
+- A decision is a union of three cases in F#, each with the evidence it read as subject, property and value, read from C# by a `Match`. Undetermined names its reason.
+- The generated-graph property has a shrinker of our own.
+- A small vocabulary is in the slice, with a concept only the fixture's deployment adds.
+- A deployment adds narrower concepts and mappings and does not remove ours. A change that breaks a concept or a hierarchy that an instrument in force names is refused, so the application can say which instruments name a concept.
+- An asset with no type, or with a concept joined to nothing a clause names, is Undetermined.
+- Vocabularies are loaded and not compiled in, and a deployment may replace one whole.
+- Eligibility is evaluated at run time (OB-KDR-007), the first plan covers concept conditions with a single candidate, and the interface lives in a project of its own.
 
-**4. What a decision carries.** A union of three cases in F#, each with the evidence it read as subject, property and value, read from C# by a `Match` with one function for each case. Undetermined names the fact that was absent. No provenance until a write path exists.
+## Open, for the maintainer
 
-**6. A shrinker of our own.** It removes assets, then facts, so a failure is reported as the smallest graph that disagrees.
+**1. What the evaluator reads the graph through.** Only `Obrys.Store` may name a type of the engine (OB-KDR-006). The new project therefore states a small reader of its own, a few lookups by subject and predicate and by predicate and object over terms of our own, and `Obrys.Store` implements it. The alternative is to put the plan and evaluator inside `Obrys.Store`, which is simpler and ties them to the engine, against the wish to replace them whole with what LATTICE generates. Leaning the reader.
 
-Open.
+**2. The project's name, and where it sits in the layer rule.** Leaning `Obrys.Eligibility`, depending on nothing but F#'s core library, with `Obrys.Store` and `Obrys.Application` depending on it. A new project is a change to the layout, so it is an addendum to OB-KDR-002.
 
-**5. Does evaluation write?** To be read from the compiler's output in OB-3. OB-3a built both the query path and the update path.
+**3. The modules' names.** They become part of every IRI under `https://www.nebularis.org/neuro-semantic/obrys/`. LATTICE has a layer named `instrument`, so ours needs another word, for example `governance` for the instruments and `estate` for the enterprise's data. This is a naming decision and the maintainer's.
 
-**7. The vocabularies of types.** Raised by the maintainer, 2026-12-05. No two enterprises model their assets alike, and a source such as a configuration management database is configured differently in each deployment. The type markers a standard's eligibility criteria name are therefore concepts of SKOS hierarchies, several of them, which a deployment extends and adapts, and which may be edited in a deployment and not in this repository. LATTICE's index answers that its Eligibility layer has a condition that matches by hierarchy over a concept scheme, and that a check returns Undetermined where the scheme lacks the structure it needs. What is not decided:
+**4. Whether a refusal by use is by concept or by hierarchy.** Adding a concept beneath an excluded one moves every concept above it from Permitted to Undetermined, so a check of whether a concept is named is not enough. Leaning that the application answers "which decisions would this change move" by evaluating before and after over the assets it holds, and refuses or warns on a difference. Not in OB-4, and OB-4a's interface is shaped so that it can be asked.
 
-Answered by the maintainer, 2026-12-05.
+**5. How a whole vocabulary is replaced.** A criterion names concepts by IRI. LATTICE's binding swaps the scheme and leaves those IRIs as written, so a replacement works where it holds the same concepts or places its own beneath them. Otherwise the route LATTICE accepts is a lift through an exact mapping, which no compiler of LATTICE's implements. Leaning that OB-4 supports extension beneath our concepts and a rebinding to a scheme that holds them, and that the lift through a mapping is a later slice with a question raised in LATTICE first.
 
-- **(a) A vocabulary is in OB-4**, one small scheme. The clause names a broad concept, and the assets are typed by narrower ones, one of them a concept only the fixture's deployment adds.
-- **(b) What a deployment may change.** It adds narrower concepts and mappings below the ones we ship, and does not remove ours. Re-parenting is not banned outright. The constraint is use: a change that breaks a concept, or a hierarchy, that a standard or policy in force names is refused, and the application can say which instruments name a concept. Whether the refusal is by hierarchy or by concept is open.
-- **(c) An asset with no type, or with a concept joined to no concept a clause names, is Undetermined.**
-- **(d) Vocabularies are loaded, not compiled in.** Eligibility criteria point at whatever vocabularies a deployment has loaded, and a deployment may replace a whole vocabulary with its own. How a criterion names a concept that a replacement vocabulary must then supply is open, and is the question the study of LATTICE's Vocabulary layer and its studio is to inform.
-
-Open, and each to be answered before OB-4 is briefed.
-
-- **(e) The engine.** A hierarchy is walked by a property path, which joins OB-Q4. A spike runs the paths a hierarchical condition needs through `Obrys.Store`'s entry point.
-- **(f) A simulator.** Obrys builds the evaluator in .NET, so a page that tries a criterion against a vocabulary and an asset can call the code a real evaluation calls. Not in OB-4, and OB-4's entry point is shaped so that it can.
-- **(g) Storage that is not the in-memory graph.** Two pluggable stores, one for a deployment's files and one for the data behind the graph, each with a local form that needs no cloud account. A decision record of its own, not part of OB-4.
+**6. Where a shipped vocabulary lives and how an edit is recorded.** With the storage decision, which follows.
 
 ## Order
 
-1. OB-3, and with it the answers to questions 1 and 5.
-2. OB-KDR-006 accepted, the package added with its pin, and the rewrite built with its tests.
-3. OB-Q4 read against the queries the compiler wrote.
-4. OB-4 briefed from this sketch.
+1. The maintainer's answers to questions 1 to 3, and the addendum for the new project.
+2. OB-4a briefed and built.
+3. OB-3, when LATTICE has a release Obrys can pin, then OB-4b.
+4. OB-4c and OB-4d.
