@@ -105,7 +105,7 @@ The one case of 262 that fails holds no call to the function and fails on the en
 | a factory of ours claiming the built-in's IRI | no. The engine's own factories are asked first, and the keyword form asks no factory |
 | a walk of the parsed query through its public members | 129 of 262. Projections, `GROUP BY`, `HAVING` and `ORDER BY` cannot be set |
 | a changed token stream handed to the parser | not possible. The parser takes text alone |
-| print the parsed query with our function and parse again | 221 of 228 queries, and no updates. The printer loses a separator, a line break in a literal, and a nested `EXISTS` |
+| print the parsed query with our function and parse again | 221 of 228 queries, and no updates. The printer loses a separator and a line break in a literal, and the parser refuses a bracketed `EXISTS` nested in another |
 | the engine's tokeniser finds each call's span, and the text is cut there alone | 261 of 262, every update, and the check finds nothing left |
 
 The last is what decision 5 takes. It is a change to the text, made only where the tokeniser says a call token is, so the same word in a string or a comment is left alone, and each span is compared with what was expected before it is cut. It misses one spelling, a relative IRI resolved against a `BASE`, and the check refuses that query.
@@ -114,7 +114,7 @@ The last is what decision 5 takes. It is a change to the text, made only where t
 
 **What the function must get right.** The engine reads the function's variables to place filters and binds. With an empty list 158 of 262 pass. Its arguments, its transform and its parallel flag changed no result.
 
-**What stays a risk.** The engine's option to reject unknown functions is not honoured in an update's `WHERE`, so the check is the only guard there. A query sent to a remote endpoint by `SERVICE` would carry our IRI, which the endpoint does not know, and Obrys refuses `SERVICE` in any case.
+**What stays a risk.** The engine's option to reject unknown functions reaches only part of a query, and misses an update's `WHERE`, a sub-query and an `EXISTS` inside an expression, so the check is the only guard. A query sent to a remote endpoint by `SERVICE` would carry our IRI, which the endpoint does not know, and Obrys refuses `SERVICE` in any case.
 
 
 ## Consequences
@@ -123,6 +123,7 @@ The last is what decision 5 takes. It is a change to the text, made only where t
 - The store carries a function, a replacement and a check that a later dotNetRDF release makes unnecessary, and a test that says when: the built-in, run on the engine, giving the right value.
 - LATTICE's compiled files are committed exactly as its compilers write them. The replacement is made when a file is loaded, never in the committed text.
 - The spike met engine defects that have nothing to do with this function, among them a `BIND` that does not see a `VALUES` block before it, which LATTICE's findings record. OB-Q4 is therefore a condition of OB-4 and not a formality.
+- What the three spikes found about the engine is recorded in the `triple-stores` domain as TSD-94 to TSD-103, with TSD-82 extended.
 - A defect in the engine is a defect in a decision Obrys reports. LATTICE's conformance cases are the measure, run on this engine before OB-4 relies on it.
 - The graph is in memory. Persistence, and with it concurrency and isolation, is a later decision.
 
