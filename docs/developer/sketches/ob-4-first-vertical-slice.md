@@ -61,11 +61,18 @@ Open.
 
 **7. The vocabularies of types.** Raised by the maintainer, 2026-12-05. No two enterprises model their assets alike, and a source such as a configuration management database is configured differently in each deployment. The type markers a standard's eligibility criteria name are therefore concepts of SKOS hierarchies, several of them, which a deployment extends and adapts, and which may be edited in a deployment and not in this repository. LATTICE's index answers that its Eligibility layer has a condition that matches by hierarchy over a concept scheme, and that a check returns Undetermined where the scheme lacks the structure it needs. What is not decided:
 
-- **(a) Is a vocabulary in OB-4?** Leaning yes, one small scheme of technology or application types. The clause names a broad concept, and the assets are typed by narrower ones, one of them a concept only the fixture's deployment adds. Without it OB-4 does not test the mechanism the standards will rest on.
-- **(b) What may a deployment change?** Leaning that it adds narrower concepts and mappings below the concepts we ship, and never removes or re-parents one of ours, since that changes what every standard naming it means.
-- **(c) What is the decision for an asset whose type is absent, or is a concept joined to no concept a clause names?** Leaning Undetermined for an absent type. For an unjoined concept, either Undetermined or "the clause does not apply", and the two differ in what a deployment must do next.
-- **(d) Where do shipped vocabularies live, and how is a deployment's edit recorded?** A change to a vocabulary changes decisions, so it is a write path with a principal and a history (threat T6 and T12). Not in OB-4, and named here so that OB-4 does not close the door on it.
-- **(e) The engine.** A hierarchy is walked by a property path, which joins OB-Q4, the engine's other departures.
+Answered by the maintainer, 2026-12-05.
+
+- **(a) A vocabulary is in OB-4**, one small scheme. The clause names a broad concept, and the assets are typed by narrower ones, one of them a concept only the fixture's deployment adds.
+- **(b) What a deployment may change.** It adds narrower concepts and mappings below the ones we ship, and does not remove ours. Re-parenting is not banned outright. The constraint is use: a change that breaks a concept, or a hierarchy, that a standard or policy in force names is refused, and the application can say which instruments name a concept. Whether the refusal is by hierarchy or by concept is open.
+- **(c) An asset with no type, or with a concept joined to no concept a clause names, is Undetermined.**
+- **(d) Vocabularies are loaded, not compiled in.** Eligibility criteria point at whatever vocabularies a deployment has loaded, and a deployment may replace a whole vocabulary with its own. How a criterion names a concept that a replacement vocabulary must then supply is open, and is the question the study of LATTICE's Vocabulary layer and its studio is to inform.
+
+Open, and each to be answered before OB-4 is briefed.
+
+- **(e) The engine.** A hierarchy is walked by a property path, which joins OB-Q4. A spike runs the paths a hierarchical condition needs through `Obrys.Store`'s entry point.
+- **(f) A simulator.** Obrys builds the evaluator in .NET, so a page that tries a criterion against a vocabulary and an asset can call the code a real evaluation calls. Not in OB-4, and OB-4's entry point is shaped so that it can.
+- **(g) Storage that is not the in-memory graph.** Two pluggable stores, one for a deployment's files and one for the data behind the graph, each with a local form that needs no cloud account. A decision record of its own, not part of OB-4.
 
 ## Order
 
