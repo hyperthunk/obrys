@@ -30,3 +30,9 @@ Accepted by the maintainer, 2026-12-04. `tools/` holds the scripts a developer o
 ## Addendum, 2026-12-05: a `spikes/` root
 
 Accepted by the maintainer, 2026-12-05. `spikes/` holds experiments that answer a question before a decision is made, each in a folder with a README that says the question, what was found and when. No spike is in the solution, nothing under `src/` or `tests/` depends on one, and a spike takes none of the repository's build settings or central package versions, so it may use a package no decision record covers. The maintainer decides whether a spike stays once its cases have moved into a test project.
+
+## Addendum, 2026-12-05: mise as an optional way to get the SDK
+
+Proposed, 2026-12-05. A `mise.toml` at the root names the .NET SDK that `global.json` pins, under `[tools]` and nothing else, so that a developer who uses mise gets that SDK in a shell where mise is active. mise stays optional. Decision 4 holds, `global.json` remains the pin the build obeys, and every command is still a plain `dotnet` command, never a `mise run` task. The file holds no environment, no tasks and no virtual environment, since Obrys has no Python and Вивід is installed outside the checkout.
+
+The version is written twice, in `global.json` and in `mise.toml`, because mise's dotnet backend does not read `global.json`. They are moved together. A mismatch is not silent, since `dotnet` then finds no compatible SDK and stops, so no check compares them. A check is added if the two are found to drift in practice. `tools/cloud-setup.sh` installs the SDK from `global.json` as before and does not use mise.
