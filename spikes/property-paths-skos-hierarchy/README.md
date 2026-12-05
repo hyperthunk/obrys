@@ -73,6 +73,10 @@ Each cell is the number of cases that pass out of the number run. `count` is `SE
 | F10 | `ex:type/skos:broader*` | PASS 1/1 | PASS 1/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 10/10 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 1/1 | PASS 5/5 | PASS 70/70 |
 | F11 | `(skos:broader\|^skos:narrower)` | PASS 1/1 | PASS 1/1 | PASS 12/12 | PASS 7/7 | PASS 10/10 | FAIL 8/10 | PASS 10/10 | PASS 10/10 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | FAIL 0/1 | PASS 5/5 | FAIL 64/70 |
 
+The `zero` column of F1, F3, F5, F7 and F8 fails 1 of 10 for one case, `count/Nowhere-Nowhere`. The pattern holds by the zero-length match of `ex:Nowhere` with itself, which is one solution with nothing bound, and the engine counts it as 0 (D4). F9 fails 6 of 10 in `zero`, the constant-start and constant-end cases with `ex:Nowhere`, two ASKs and two updates, all of the shape of D2.
+
+The `count` column passes for F4, F6 and F10 for two different reasons. For F4 no pair of the ten holds, since the only `skos:narrower` edges are `Technology` to `Database` and `DiaTop` to `DiaLeft`, so every expected count is 0 and D4 is not exercised. For F6 and F10 some pairs hold (`Self-Self` and `DiaBottom-DiaTop` for F6, `a09-Technology` for F10) and the count is still right. The cause is not shown by the output. We suppose that a sequence leaves a variable of the engine's own bound, so the solution is not empty, which `empty/count-seq-diamond` is consistent with, and we did not read the engine's algebra for it.
+
 | Reading | Forms |
 |---|---|
 | pass in every position | F4, F6, F10 |
@@ -122,12 +126,12 @@ Section 18.4 evaluates `!(p)` over the triples that match the terms or variables
 
 ```
 ex:a ex:p ex:b . ex:c ex:p ex:d . ex:a ex:q ex:e . ex:z ex:r ex:a . ex:z2 ex:r ex:a .
-SELECT ?o WHERE { ex:a !(ex:q) ?o }      expected ex:b        engine ex:b, ex:d, ex:a
-SELECT ?s WHERE { ?s !(ex:q) ex:d }      expected ex:c        engine ex:a, ex:c, ex:z
+SELECT ?o WHERE { ex:a !(ex:q) ?o }      expected ex:b        engine ex:b, ex:d, ex:a, ex:a
+SELECT ?s WHERE { ?s !(ex:q) ex:d }      expected ex:c        engine ex:a, ex:c, ex:z, ex:z2
 ASK { ex:a !(ex:q) ex:d }                expected false       engine true
 ```
 
-The same form multiplies the rows when it follows a pattern that binds its start, in the mode with the parser's optimisation off. `?x ex:r ?s . ?s !(ex:q) ?o` gives each of two rows twice. The default mode gave the right rows for that query, and in the matrix F9 fails in every join position in the default mode.
+The same form multiplies the rows when it follows a pattern that binds its start. `?x ex:r ?s . ?s !(ex:q) ?o` (D2.5) gives each of two rows twice with the parser's optimisation off (`no-query-opt` and `both-off`) and the right rows in `default` and `no-algebra-opt`. That does not make `default` safe. In the matrix F9 fails in every join position in `default`, for example 223 rows where 79 are right for `join-start-early`, and D2.5 passes there only because of the names of its variables. On the same data, outside the spike, `?a ex:r ?s . ?s !(ex:q) ?o` and `?x ex:r ?s . ?s !(ex:q) ?y` give each row twice in `default`, and `?x ex:r ?t . ?t !(ex:q) ?o` does not. We did not find why the names matter. The D2.5 text should be read as a reproduction of the optimisation-off case alone.
 
 Rewrites that pass. Filter after the path, `?s !(ex:q) ?o . FILTER(?s = ex:a)`. `VALUES ?s { ex:a } ?s !(ex:q) ?o`. A variable predicate, `ex:a ?p ?o . FILTER(?p != ex:q)`.
 
@@ -221,6 +225,10 @@ The `UNION` form with `FILTER EXISTS` and `FILTER NOT EXISTS` avoids it, and pas
 | `!(skos:broader\|^ex:r)` | `!(skos:broader \| ex:r)` | other rows |
 
 The other forms of the matrix, `*`, `+`, `?`, `^`, `/`, `|` between steps, a group of alternatives under `*`, `!(p)` and a sequence of two paths survive both printers, with the same rows after the read-back and the same text when printed twice.
+
+### N1. one unbound row for `+` with a constant end, which these cases did not see
+
+The graph API spike found that `+` with a constant end, or `^p+` with a constant start, returns one row with the variable unbound when nothing matches, and that `FILTER EXISTS` and `FILTER NOT EXISTS` over it are wrong ([graph-api-versus-sparql](../graph-api-versus-sparql/README.md)). It reproduces on a small graph outside this spike (`ex:a ex:p ex:b . ex:b ex:p ex:c`, with `?o ex:p+ ex:a`, `?o ex:p+ ex:z` and `ex:a ^ex:p+ ?o` each giving one row with nothing bound). This spike's cases missed it. The harness compares each result by a key of its rows joined with ` | ` (`Outcome.Key`), and one row with nothing bound prints as an empty string, which is the key of no row at all. A case that expects no row therefore passes when the engine gives one unbound row, and we did not check on the spike's own data whether the F2 constant-end cases receive one. The same blindness means that the `both` cases cannot tell no solution from one solution with nothing bound. A comparison by the number of rows as well as the key would have found N1. We did not re-run the matrix with that change.
 
 ## Differences between modes
 

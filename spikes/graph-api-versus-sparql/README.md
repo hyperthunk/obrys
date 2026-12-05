@@ -12,7 +12,7 @@
 
 ## Method
 
-Part A reads the library source. Part B measures. The two are kept apart below, and every line number in Part A is in a clone of the dotNetRDF repository at a merge commit on its main branch. We could not tie that clone to the 3.5.2 tag, so a line number may drift from the released source. The measurements in Part B ran on the 3.5.2 packages.
+Part A reads the library source. Part B measures. The two are kept apart below, and every line number in Part A is in a clone of the dotNetRDF repository at the tag `v3.5.2`, which `git describe --tags` prints in that clone, so a line number is the released source's. The measurements in Part B ran on the 3.5.2 packages.
 
 Part B compares three answers to each question.
 
@@ -135,7 +135,7 @@ Every disagreement between the graph API, SPARQL and the oracle is one of the ro
 | V1 | the dataset without a union default graph sees only the default graph | `SPLIT/dataset-default-only` finds the decoy and nothing else | the dataset flag, `InMemoryDataset.cs:49` to `:80` |
 | V2 | the scheme graph alone, or `IGraph` over the wrong graph, hides the other graphs | `SPLIT/scheme-graph` has no assets | the caller reads one graph |
 | I1 | a one-step lookup returns direct triples only | `ex:Asset` has 1 of 5 instances without a reasoner | no entailment without a reasoner or a walk |
-| R1 | the SKOS reasoner keeps one parent per concept, so on a diamond the first triple read wins | `DiaBottom` typed `DiaLeft` when `DiaLeft` is asserted first and `DiaRight` when `DiaRight` is | `SKOSReasoner.cs:142` to `:150` |
+| R1 | the SKOS reasoner keeps one parent per concept, so on a diamond the first triple read wins | the asset `ex:a28`, typed `DiaBottom`, gains `ex:type ex:DiaLeft` and not `ex:DiaRight` when the `DiaLeft` triple of `DiaBottom` is asserted first, and the reverse when `DiaRight` is, and gains `DiaLeft` in all 16 fresh processes that load the data | `SKOSReasoner.cs:142` to `:150` |
 | R2 | the SKOS reasoner never ends on a cycle | with a 256 MB heap, `OutOfMemoryException` in 2.2 s on the cycle and the self-loop | `SKOSReasoner.cs:86` to `:100` |
 | R3 | the SKOS reasoner copies `skos:exactMatch` and `skos:broadMatch` up the hierarchy | `DeployedPostgres exactMatch` gains `Database`, `RelationalDatabase`, `Technology` | `SKOSReasoner.cs:83` |
 | R4 | a reasoner added to the store before the data loads infers nothing | 175 to 175 triples | inference runs when a graph is added |
@@ -149,7 +149,7 @@ Every disagreement between the graph API, SPARQL and the oracle is one of the ro
 
 Four detail points.
 
-- N1 is not among the property path spike's D1 to D6. It was not reported there and we have not checked why. Here an unbound row prints as `<unbound>`. It accounts for 110 of the 186 descendant cases and 145 of the 186 `skos:narrower` ancestor cases that fail with `S+`.
+- N1 is not among the property path spike's D1 to D6. It was not reported there, since that spike's harness cannot tell no row from one row with nothing bound (see its N1 section). Here an unbound row prints as `<unbound>`. It accounts for 110 of the 186 descendant cases and 145 of the 186 `skos:narrower` ancestor cases that fail with `S+`.
 - D1 accounts for 15 of the 186 ancestor cases with `S+`, 15 of the union cases, and 3 of the 8 subclass cases.
 - R2 ran in a child process with a heap limit and a time limit, so the run itself survives.
 - R6 for RDFS reads the same. A type asserted after `Apply` is found by the path and by our walk, and not by the one-step lookup.
@@ -292,7 +292,6 @@ What the numbers say.
 
 ## Not tested
 
-- The released 3.5.2 source, since the line numbers come from a clone we could not tie to the tag.
 - Storage other than in memory, the remote and persistent stores, and `dotNetRdf.Data.*`.
 - `OwlReasonerWrapper`, `SimpleN3RulesReasoner` and `ReasonerGraph`.
 - Formats other than Turtle and TriG, and quoted triples.
