@@ -50,6 +50,9 @@ A probe of 2026-12-05 ran the nested decision expression of LATTICE's compiled q
 
 ## Open
 
-- How complete LATTICE's conformance corpus is for hierarchical conditions. Where it is thin, the Python tests of the compiler and the reference evaluator are carried over as data.
-- Which strategies and readings the first plan covers. Leaning the concept conditions with exact, set and hierarchical matching and a question's single candidate, with evidence bindings next.
-- Where the interface of decision 4 lives, in `Obrys.Domain` or a project of its own that a generated component would replace whole.
+- How complete LATTICE's conformance corpus is for hierarchical conditions, to be read from LATTICE's sources. Where it is thin, the Python tests of the compiler and the reference evaluator are carried over as data.
+
+## Answered by the maintainer, 2026-12-05
+
+- **The first plan covers** the concept conditions with exact, set and hierarchical matching and a question's single candidate. Evidence bindings come next.
+- **The interface of decision 4 lives in a project of its own**, which a component LATTICE generates replaces whole.
