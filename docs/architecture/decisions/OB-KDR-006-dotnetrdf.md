@@ -17,8 +17,8 @@ OB-KDR-004 has Obrys run LATTICE's compilers at design time and commit the SPARQ
 2. **A profile is evaluated by LATTICE's compiled SPARQL on this engine** (OB-Q1, option a). An evaluator of our own is considered only after this has been measured.
 3. **`dotNetRdf.Core` alone, never the `dotNetRdf` package**, which adds the clients for remote stores, the SHACL engine and more transitive packages. Each further dotNetRDF package is a decision of its own.
 4. **A transitive package with an advisory is pinned centrally to a release that clears it.** `CentralPackageTransitivePinningEnabled` is set, and `AngleSharp` is pinned to 1.11.0 (see the advisory history below).
-5. **Every query and update passes through one place in `Obrys.Store` that rewrites `ENCODE_FOR_URI`** on the parsed algebra, never on the text, to a correct implementation (OB-Q3, option a). A correction is offered to dotNetRDF, and the rewrite is removed when a release carries it.
-6. **A query that still holds the engine's own `ENCODE_FOR_URI` after the rewrite is refused**, and a test holds each place the function can appear. The engine swallows an error thrown by a rewrite and runs the unchanged query, so the rewrite cannot be trusted to have run.
+5. **A function of our own, under an IRI, stands in for `ENCODE_FOR_URI`.** It is registered with the engine once, at start-up and before any parse, as an extension function. One function in `Obrys.Store` is the only caller of the engine. Before it parses a query or an update it replaces each call of the built-in, in any of its spellings, with a call of ours, at the spans the engine's own tokeniser reports and nowhere else. A correction is offered to dotNetRDF, and the replacement is removed when a release carries it.
+6. **A parsed query or update that still holds the built-in, an unknown function, or a `CALL` whose function is computed is refused** before it runs. The check walks the parsed object and depends on no option of the engine. It is not optional: an extension function that is not registered evaluates to unbound with no error, and so does a replacement that was forgotten.
 7. **The engine's other departures from SPARQL 1.1 are read from LATTICE's store findings before a compiled query runs on it** (OB-Q4, which stays open).
 
 ## The package, as read on 2026-12-05
@@ -81,14 +81,47 @@ An argument that is not a string literal is an error in both forms, as the speci
 
 A check made before a query is handed over, which builds the algebra as the engine will and lists any call left unrewritten, saw each of these when given the same wiring.
 
-**What this means for decisions 5 and 6.** The rewrite can be made consistent only under three conditions, each a test: one function in `Obrys.Store` is the only caller of the engine, it runs the check before every query and update and refuses on any call left, and no query Obrys runs uses the function in `GROUP BY`, `HAVING` or `ORDER BY`. The rewrite is about four hundred lines that follow the engine's internal classes, so an engine update can break it, and the check is what would say so.
+**What the algebra rewrite would have needed.** Three conditions, each a test: one caller of the engine, the check before every query and update, and no query using the function in `GROUP BY`, `HAVING` or `ORDER BY`. It is about four hundred lines that follow the engine's internal classes. Decisions 5 and 6 first proposed it, and the third spike replaced it.
 
-**An alternative the spike raises, not yet tried.** A function of our own under an IRI, registered with the engine as an extension function, is evaluated by the engine's ordinary path in every position, the three above included, with no walk of the algebra. The call would be replaced where LATTICE's compiled files are generated or loaded, and the check would refuse any query that still names the built-in. Whether that replacement can be made on the parsed query and not on its text is the open point.
+### An extension function, spiked 2026-12-05
+
+A third spike ran the same 262 cases with our own function registered and the built-in replaced. It is kept at `spikes/encode-for-uri-extension-function/` and was run again from there with the same totals.
+
+| | Algebra rewrite | Extension function |
+|---|---|---|
+| cases giving the expected value | 243, and 18 refused | 261 |
+| `GROUP BY`, `HAVING`, `ORDER BY` | refused | pass |
+| depends on how the caller sets the engine's options | yes, with several silent ways round | no. One registration covers every processor and every parser the engine builds |
+| changes the parsed query in place | yes, for `EXISTS` | no |
+| what it uses of the engine | optimiser lists, algebra and aggregate classes, option plumbing | the expression interface, the factory interface, the tokeniser, all public |
+| size | about 320 lines | about 190 |
+
+The one case of 262 that fails holds no call to the function and fails on the engine alone.
+
+**How the built-in is replaced.** Five ways were tried from the cases' original text.
+
+| Way | Result |
+|---|---|
+| a factory of ours claiming the built-in's IRI | no. The engine's own factories are asked first, and the keyword form asks no factory |
+| a walk of the parsed query through its public members | 129 of 262. Projections, `GROUP BY`, `HAVING` and `ORDER BY` cannot be set |
+| a changed token stream handed to the parser | not possible. The parser takes text alone |
+| print the parsed query with our function and parse again | 221 of 228 queries, and no updates. The printer loses a separator, a line break in a literal, and a nested `EXISTS` |
+| the engine's tokeniser finds each call's span, and the text is cut there alone | 261 of 262, every update, and the check finds nothing left |
+
+The last is what decision 5 takes. It is a change to the text, made only where the tokeniser says a call token is, so the same word in a string or a comment is left alone, and each span is compared with what was expected before it is cut. It misses one spelling, a relative IRI resolved against a `BASE`, and the check refuses that query.
+
+**Registration is global and lasts for the process.** A factory given to one parser is not passed to an update's parser or to an `EXISTS` parsed inside an expression, so 41 cases fail that way and the check refuses each. The global list has no lock and no removal, so it is written once before any parse. 5,760 runs on eight threads, each with its own store, agreed with the serial result.
+
+**What the function must get right.** The engine reads the function's variables to place filters and binds. With an empty list 158 of 262 pass. Its arguments, its transform and its parallel flag changed no result.
+
+**What stays a risk.** The engine's option to reject unknown functions is not honoured in an update's `WHERE`, so the check is the only guard there. A query sent to a remote endpoint by `SERVICE` would carry our IRI, which the endpoint does not know, and Obrys refuses `SERVICE` in any case.
+
 
 ## Consequences
 
 - One third-party package enters a source project, with eleven transitive packages, of which five are third-party.
-- The store carries a rewrite that a later dotNetRDF release makes unnecessary, and a test that says when.
+- The store carries a function, a replacement and a check that a later dotNetRDF release makes unnecessary, and a test that says when: the built-in, run on the engine, giving the right value.
+- LATTICE's compiled files are committed exactly as its compilers write them. The replacement is made when a file is loaded, never in the committed text.
 - The spike met engine defects that have nothing to do with this function, among them a `BIND` that does not see a `VALUES` block before it, which LATTICE's findings record. OB-Q4 is therefore a condition of OB-4 and not a formality.
 - A defect in the engine is a defect in a decision Obrys reports. LATTICE's conformance cases are the measure, run on this engine before OB-4 relies on it.
 - The graph is in memory. Persistence, and with it concurrency and isolation, is a later decision.

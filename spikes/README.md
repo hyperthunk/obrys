@@ -11,3 +11,4 @@ An experiment that answers a question before a decision is made, kept so its evi
 | Spike | Question | Found |
 |---|---|---|
 | [encode-for-uri-algebra-rewrite](encode-for-uri-algebra-rewrite/README.md) | can a rewrite of the parsed algebra give a correct `ENCODE_FOR_URI` on dotNetRDF in every position | every position but `GROUP BY`, `HAVING` and `ORDER BY`, and only where the caller wires it |
+| [encode-for-uri-extension-function](encode-for-uri-extension-function/README.md) | does a function of our own, registered with the engine, give a correct `ENCODE_FOR_URI` in every position, and how is the built-in replaced | every position, 261 of 262 cases, with the built-in replaced at the spans the engine's tokeniser reports and a check that refuses what is left |
