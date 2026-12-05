@@ -85,6 +85,7 @@ OB-KDR-005 decides the stack.
 
 ## Code
 
+- **Functional by default.** F# code is written as expressions over immutable values, with `Result` for a refusal and an option for an absent value, and no `.Value` or `List.head` on a value that may be empty. Mutation is allowed in three places. The first is a hot path where it is plainly or measurably cheaper, kept local to a function whose signature is pure and given a one-line comment saying why. The second is the boundary with dotNetRDF or a .NET API that is imperative by design, contained and not disguised. The third is test code whose shape the framework fixes. A clearer imperative form is not replaced by a more abstract functional one.
 - The domain project holds the logic and depends on nothing that serves pages or stores data. A handler is thin and calls it.
 - The web layer and publication depend on the application layer alone, and a test holds them to it (OB-KDR-003).
 - No null crosses a boundary. No public F# signature admits one, an absent value is an option and a refusal is a result (OB-KDR-003's addendum).
