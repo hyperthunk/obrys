@@ -89,7 +89,7 @@ The engine module is `internal`, and `Obrys.Store.Tests` sees it through `Intern
 
 A case's expectation is a canonical string, `name=term` pairs in name order. The ASK, CONSTRUCT and update cases use the spike's forms. The four differential cases (q10c, q11h, q18k, q18l) take their expectation from the answer to a control query with no call of the function, as in the spike. The spike's `Unreach` field is dropped, since it described the algebra rewrite.
 
-The cases and the extras ran under the parser's `Extended` syntax, where the spike ran the 262 under SPARQL 1.1 and the extras under `Extended`. All 261 still pass, and `CALL` parses only there, so the entry point uses it for both.
+The cases and the extras ran under the parser's `Extended` syntax, where the spike ran the 262 under SPARQL 1.1 and the extras under `Extended`. All 261 still pass, and `CALL` parses only there, so the entry point used it for both. That changed on 2026-12-05, see the last section.
 
 ### The function and `Uri.EscapeDataString`
 
@@ -146,10 +146,52 @@ The slice adds an engine inside the process and no way in. No request chooses a 
 ## Choices the records did not make
 
 - **The function's IRI** was an IRI in the `urn` scheme with the segments `obrys`, `fn` and `encode-for-uri` when this pack was run, since the repository stated no namespace of its own. It moved on 2026-12-05 to `https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri`, under the namespace the maintainer stated. The runs above used the earlier IRI, and the old spelling is left out of this file so that a search for it over the repository finds only the spikes.
-- **The syntax** is the parser's `Extended`, so that `CALL` parses. `Sparql_1_1` would refuse a `CALL` as a parse error and leave the check of it unreached.
+- **The syntax** was the parser's `Extended`, so that `CALL` parses. `Sparql_1_1` would refuse a `CALL` as a parse error and leave the check of it unreached. The maintainer agreed on 2026-12-05 to refuse it, see the last section.
 - **Where the entry point lives** is `Obrys.Store.SparqlEngine`, one module, internal. The function, the replacement and the check are three modules before it, each internal, and only `SparqlEngine` runs a query.
 - **The result types** are `Term` (`Iri`, `Literal` with a language and a datatype as options, `Blank`), `Triple`, `Quad`, and `QueryResult` (`Solutions`, `Answer`, `Triples`). A literal's datatype is absent for a simple literal, an `xsd:string` literal and a language-tagged one.
 - **The failures** are `ParseFailed`, `NotReplaced` (a token's position did not hold the expected text), `Refused of Hit list` and `EvaluationFailed`. A refusal is a value, and the engine's `RdfException` is turned into a value at the boundary.
 - **A dataset** is a class that wraps the engine's store, owned by one thread at a time. There is no way yet to add data except an update, which is how the tests seed it.
 - **The probe of the engine's own function** is inside `SparqlEngine.fs`, so that module stays the only caller of the engine, and its query is a constant.
 - **No `PrivateAssets` on the package.** Setting `PrivateAssets="compile"` on the reference would stop another project from compiling against the engine's types, which the layer test checks by reading files. It was not done, since it changes how the package reaches the projects that reference the store.
+
+## Changes of 2026-12-05: SPARQL 1.1, three refused path forms, parser exceptions
+
+Run on Linux x64, .NET SDK 10.0.404, from a tree with every `bin` and `obj` outside `spikes/` deleted, by an agent in autonomous mode. Each result was read in full.
+
+| Command | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Restored all ten projects, no `NU19xx` report. |
+| `dotnet build -c Release --no-restore` | Build succeeded, 0 warnings, 0 errors. |
+| `dotnet test -c Release --no-build` | Passed. 732 tests, 0 failed, 0 skipped. |
+| the contract's `git grep` for the terms that must not be published | Printed nothing. |
+
+| Test project | Tests | Passed | Before |
+|---|---|---|---|
+| Obrys.Domain.Tests | 6 | 6 | 6 |
+| Obrys.Store.Tests | 703 | 703 | 586 |
+| Obrys.Application.Tests | 13 | 13 | 13 |
+| Obrys.Publication.Tests | 3 | 3 | 3 |
+| Obrys.Web.Tests | 7 | 7 | 7 |
+
+### What changed
+
+- **The parser reads SPARQL 1.1.** `SparqlEngine.fs` sets `Sparql_1_1` in place of `Extended`. `CALL` and `LET` are a `ParseFailed` in a query and in an update, in a BIND, a FILTER, a projection, an ORDER BY and an EXISTS. The tests e05, e06, e10 and the CALL of a variable keep their ids and assert it. The 262 cases use no extended syntax, and 261 give their expected value as before.
+- **The case q17c is asserted as refused, and its expectation is not asked of the engine.** Its text, `^s:next|s:kind` with a constant start, holds an alternative inside a path, which the new check refuses. It keeps its id and text. The loss is that no case now shows the replacement working beside an alternative path.
+- **`CALL` in the replacement is gone.** The tokeniser still gives a `CALL` token under `Sparql_1_1`, so the scan could have kept following it, but a text holding a `CALL` can never run, since the parser refuses it in every position tried. The scan no longer follows `CALL`, and the first argument of a `CALL` is left alone like any other term. The check keeps its `CALL` and `LET` handling, with a comment that the entry point cannot reach it. No test reaches it, since a text holding either does not parse.
+- **The check refuses three path forms.** A negated property set, the zero-or-one form and an alternative, anywhere inside a path, as `PathNegatedSet`, `PathZeroOrOne` and `PathAlternative`. The star, the plus, a sequence and an inverse stay allowed. The parser keeps every path as a path pattern with its path object, including a sequence of plain properties, an inverse and a negated set with an inverse member, so the check sees each form as written. 99 refusal tests cover nine forms in the main pattern, an OPTIONAL, a MINUS, a UNION, a GRAPH, an EXISTS and a NOT EXISTS in a FILTER, an EXISTS in a BIND, a sub-query, an update's WHERE and a DELETE and INSERT. Seven tests show the kept forms refused nowhere and evaluating to the right rows.
+- **A parser exception that is not an `RdfParseException` is a `ParseFailed`** that names the exception type. Only the parse step is covered. Evaluation keeps its two catches, and 27 queries meant to make evaluation raise each came back as a value and none raised, so we have no evidence that evaluation needs more.
+- **TSD-122 is narrower than recorded.** The recorded query, with a prefixed name in a triple pattern inside an EXISTS inside a BIND, parses and runs on 3.5.2, with and without our function registered. The `NullReferenceException` comes from a prefixed name in an expression inside that EXISTS, for example `FILTER(?t != s:none)`, in a query and in an update. A test documents each, and the record needs this correction.
+
+### Seeded faults
+
+| # | Seeded fault | What failed |
+|---|---|---|
+| 9 | the walk of path patterns in `Check.fs` returns no hit | 100 of 703 failed. 99 were the path refusals, each with `Not refused for the path:` and the text, for example `Sequence did not contain PathNegatedSet`, and one was the q17c test. The tests that the kept forms evaluate still passed |
+| 10 | the catch of any parser exception removed from `SparqlEngine.fs` | 1 of 703 failed, the TSD-122 test, with `Object reference not set to an instance of an object` in place of a `ParseFailed` |
+
+Each was applied, the suite was run, and the change was reverted. The totals above come from the run after the last revert.
+
+### Not shown
+
+- Windows. The workflow runs after the push.
+- The 27 evaluation queries are a small sample. They do not show that evaluation never raises another exception.
