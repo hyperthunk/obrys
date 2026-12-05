@@ -43,32 +43,29 @@ The terms of LATTICE's layers the ontology builds on are read from the pinned re
 
 ## Design questions
 
-**1. Where does the applied ontology live, and is it a literate specification?**
+Answered by the maintainer, 2026-12-05.
 
-The maintainer asks whether Obrys can write its ontology as a literate README, as LATTICE's layers do, and build the Turtle with LATTICE's extractor. What reading the extractor at LATTICE's `main` shows:
+**1. Literate from the start.** The ontology is written as literate READMEs and the Turtle is built by LATTICE's extractor, run from the pinned tree. The spike showed the extractor runs outside a LATTICE checkout, and its MPL-2.0 header agrees with OB-KDR-001's addendum. Until LATTICE takes the link base from the project, a README of ours holds no relative link.
 
-- It is one script, `tools/literate_extract.py`, with `literate_grammar` and `lattice_repo_catalogue` beside it. It is not an installable package, so Obrys would run it from the tree OB-3 fetches.
-- It finds a file named `repository-catalogue.md` at or above the README and reads the module's entry from it, and writes under `ontology/<module>/` of the root it is given. The catalogue's format is LATTICE's own: roles, kinds, and a module entry held in the README's extraction contract. Its kinds say where a module sits in LATTICE's tree, for example `applied` under `ontology/applied/`.
-- It writes an SPDX header on each file, and the identifier is a constant in the script, MPL-2.0. OB-KDR-001 puts Obrys's ontology under CC-BY-SA-4.0, so the extractor as it stands would write the wrong licence on every file. This alone needs a change in LATTICE before option (a) can be taken.
-- Whether it runs over a root that is not a LATTICE checkout has not been measured. LATTICE measured that for its compilers and not for this tool.
+**2. Separate modules.** The ontology of governing instruments, which covers a standard, a policy, guidance, a pattern and a principle, is its own module. The ontology that describes an enterprise's data as it bears on its architecture is another. A standard never becomes part of the asset model.
 
-Options.
+**3. Generated files are committed.** The compiled SPARQL and the extracted Turtle are committed, so that a release tag names them and a reader, a person or an agent, can be given them. Leaning for the place, not yet confirmed: a `generated` folder beside the profile, owned by the regeneration check, never under `src/`.
 
-- **(a) Literate, with LATTICE's extractor run from the fetched tree.** One layout and one grammar across both projects, and a reader of LATTICE reads Obrys. Obrys then carries a `repository-catalogue.md` in LATTICE's format, and depends on a tool LATTICE has not offered for use outside its checkout. A change to the grammar at a later tag is a migration.
-- **(b) Hand-written Turtle now, literate later.** Nothing new. The README and the Turtle can drift, which is the fault the extractor exists to prevent.
-- **(c) Literate, with an extractor of our own.** No dependency on LATTICE's tooling, and a second implementation of a grammar LATTICE owns.
+**4. What a decision carries.** A union of three cases in F#, each with the evidence it read as subject, property and value, read from C# by a `Match` with one function for each case. Undetermined names the fact that was absent. No provenance until a write path exists.
 
-Leaning (a) as where Obrys ends, and (b) for OB-4. Option (a) needs two things from LATTICE first: the licence header taken from the project and not from a constant, and a measure, as LATTICE made for its compilers, of the extractor run outside a checkout over a module that is not LATTICE's. Both are a slice in LATTICE's plan for .NET services, proposed there and not here. The ontology in OB-4 is small enough that moving from (b) to (a) later costs little.
+**6. A shrinker of our own.** It removes assets, then facts, so a failure is reported as the smallest graph that disagrees.
 
-**2. One module or two?** The applied ontology for assets, and the standard with its profile, change for different reasons. Leaning two modules from the start, `obrys` for the asset model and one for the worked standard, so that a standard never becomes part of the model.
+Open.
 
-**3. Where is the compiled SPARQL kept?** OB-KDR-004 commits it. Leaning beside the profile it was compiled from, under a `generated` folder a check owns, never under `src/`.
+**5. Does evaluation write?** To be read from the compiler's output in OB-3. OB-3a built both the query path and the update path.
 
-**4. What does a decision carry across the language boundary?** A union of three cases in F#, each with its evidence, read from C# by a `Match` with one function for each case, as OB-KDR-003's addendum has it. Undetermined carries which fact was absent.
+**7. The vocabularies of types.** Raised by the maintainer, 2026-12-05. No two enterprises model their assets alike, and a source such as a configuration management database is configured differently in each deployment. The type markers a standard's eligibility criteria name are therefore concepts of SKOS hierarchies, several of them, which a deployment extends and adapts, and which may be edited in a deployment and not in this repository. LATTICE's index answers that its Eligibility layer has a condition that matches by hierarchy over a concept scheme, and that a check returns Undetermined where the scheme lacks the structure it needs. What is not decided:
 
-**5. Does evaluation write?** LATTICE's compiled eligibility may be a query alone or may write decisions as a graph. If it writes, OB-KDR-006's rewrite and the update path are on OB-4's path. To be read from the compiler's output in OB-3 before OB-4 is briefed.
-
-**6. Does the generated-graph property need a shrinker of its own?** `AGENTS.md` says a model of any size does. Leaning yes, one that removes assets, then facts, so a failure is reported as the smallest graph that disagrees.
+- **(a) Is a vocabulary in OB-4?** Leaning yes, one small scheme of technology or application types. The clause names a broad concept, and the assets are typed by narrower ones, one of them a concept only the fixture's deployment adds. Without it OB-4 does not test the mechanism the standards will rest on.
+- **(b) What may a deployment change?** Leaning that it adds narrower concepts and mappings below the concepts we ship, and never removes or re-parents one of ours, since that changes what every standard naming it means.
+- **(c) What is the decision for an asset whose type is absent, or is a concept joined to no concept a clause names?** Leaning Undetermined for an absent type. For an unjoined concept, either Undetermined or "the clause does not apply", and the two differ in what a deployment must do next.
+- **(d) Where do shipped vocabularies live, and how is a deployment's edit recorded?** A change to a vocabulary changes decisions, so it is a write path with a principal and a history (threat T6 and T12). Not in OB-4, and named here so that OB-4 does not close the door on it.
+- **(e) The engine.** A hierarchy is walked by a property path, which joins OB-Q4, the engine's other departures.
 
 ## Order
 
