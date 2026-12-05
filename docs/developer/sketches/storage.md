@@ -72,6 +72,17 @@ A small interface of our own, put, get, list and delete by a key, with a file's 
 - **Static content is public to whoever can reach the application.** That suits the vocabularies we ship, which are public in this repository. A deployment's own vocabularies and edits are in the log and are never written to the static folder.
 - **Secrets.** Configuration names where a secret is, never the secret. The local scheme is the framework's user secrets or the environment, outside the checkout.
 
+## Measured at five million triples, 2026-12-05
+
+[The spike](../../../spikes/five-million-triples/README.md) loaded 1, 2.5 and 5 million invented triples into the engine's in-memory store on a machine of 4 cores and 16 GB. Each load was run once, on uniform data, with the log read from a file and no database.
+
+- **The in-memory graph is workable at five million triples and costs memory.** The default collection with six indexes takes about 1.28 KB a triple, 6.1 GiB of heap at five million with a peak working set near 8.2 GiB. A host must give the process about 9 GiB.
+- **A collection with two indexes halves that.** One that keeps subject with predicate and predicate with object takes 737 bytes a triple, 3.4 GiB at five million, and every read the evaluator makes stays as fast. A lookup by subject alone or object alone then scans, at 1.3 and 2.6 seconds. Whether Obrys needs those lookups is a question for the store's design.
+- **Replay without a snapshot is not ruled out.** Five million triples from a log of 5.3 million lines rebuild in 80 seconds, and in 51 under the server garbage collector. The time grows with the lines of the log and not with the final state, at about 15 seconds a million lines.
+- **A snapshot saves history and not loading.** The same state from a compact binary snapshot takes 59 seconds, 40 under the server collector, since nearly all the time is spent building indexes. A snapshot at an entry of the log with a replay of what follows bounds start-up as the log grows.
+- **Reads and writes do not grow with the graph.** Ancestors of a concept take under 0.1 ms at every size, a lookup under 0.03 ms, and a walk costs by what it returns, 17 ms for 34,000 assets. Asserting or retracting 100 quads takes under 1 ms.
+- **Start-up of about a minute** means a deployment at this size restarts slowly, which bears on how it is updated and on whether a second instance stands ready.
+
 ## Not in this sketch
 
 Sign-in and authorisation, encryption at rest, backup schedules and retention. Each joins the threat model when its decision is made.
