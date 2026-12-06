@@ -40,21 +40,43 @@ type Failure =
     /// The engine raised an RDF exception while evaluating.
     | EvaluationFailed of message: string
 
-/// The dataset the engine evaluates over, held in memory. One dataset belongs to one thread at a time.
+/// The dataset the engine evaluates over, held in memory. Several threads may call the entry points on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, Proposed).
 [<Sealed>]
 type Dataset() =
     let store = new TripleStore()
     let dataset = new InMemoryDataset(store, false)
+
+    // The engine's own lock covers its query and update processors and nothing else, so a merge, a flush and a read of the graphs take none (OB-3b). It refuses recursion, so a caller cannot hold it around a processor, and our own is kept instead. A lock of the boundary with an imperative library, so mutation is contained here.
+    let gate = new System.Threading.ReaderWriterLockSlim(System.Threading.LockRecursionPolicy.NoRecursion)
 
     member internal _.Engine: ISparqlDataset = dataset
     member internal _.Flush() : unit = dataset.Flush()
 
     member internal _.Graphs: IGraph list = store.Graphs |> Seq.toList
 
+    /// Runs a read with every write held off until it ends. Readers run together.
+    member internal _.Read<'a>(read: unit -> 'a) : 'a =
+        gate.EnterReadLock()
+
+        try
+            read ()
+        finally
+            gate.ExitReadLock()
+
+    /// Runs a write alone, with no reader and no other write beside it.
+    member internal _.Write<'a>(write: unit -> 'a) : 'a =
+        gate.EnterWriteLock()
+
+        try
+            write ()
+        finally
+            gate.ExitWriteLock()
+
     /// Adds a graph's triples to the graph of the same name, or adds the graph where there is none.
-    member internal _.Merge(graph: IGraph) : unit =
-        store.Add(graph, true) |> ignore
-        dataset.Flush()
+    member internal this.Merge(graph: IGraph) : unit =
+        this.Write(fun () ->
+            store.Add(graph, true) |> ignore
+            dataset.Flush())
 
 let private xsdString = "http://www.w3.org/2001/XMLSchema#string"
 
@@ -159,15 +181,16 @@ let runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
         |> Result.bind (fun parsed ->
             match checkQuery parsed with
             | [] ->
-                try
-                    use processor = new LeviathanQueryProcessor(dataset.Engine)
+                dataset.Read(fun () ->
+                    try
+                        use processor = new LeviathanQueryProcessor(dataset.Engine)
 
-                    processor.ProcessQuery parsed
-                    |> toQueryResult
-                    |> Result.mapError EvaluationFailed
-                with
-                | :? RdfParseException as error -> Error(ParseFailed error.Message)
-                | :? RdfException as error -> Error(EvaluationFailed error.Message)
+                        processor.ProcessQuery parsed
+                        |> toQueryResult
+                        |> Result.mapError EvaluationFailed
+                    with
+                    | :? RdfParseException as error -> Error(ParseFailed error.Message)
+                    | :? RdfException as error -> Error(EvaluationFailed error.Message))
             | hits -> Error(Refused hits)))
 
 /// Runs an update. The text is replaced, parsed and checked first, and an update the check refuses does not run.
@@ -177,26 +200,29 @@ let runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
         |> Result.bind (fun parsed ->
             match checkUpdate parsed with
             | [] ->
-                try
-                    LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
-                    dataset.Flush()
-                    Ok()
-                with
-                | :? RdfParseException as error -> Error(ParseFailed error.Message)
-                | :? RdfException as error -> Error(EvaluationFailed error.Message)
+                // The flush is inside the write, since the engine's processor releases its own lock before it.
+                dataset.Write(fun () ->
+                    try
+                        LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
+                        dataset.Flush()
+                        Ok()
+                    with
+                    | :? RdfParseException as error -> Error(ParseFailed error.Message)
+                    | :? RdfException as error -> Error(EvaluationFailed error.Message))
             | hits -> Error(Refused hits)))
 
-/// Every quad in the dataset, in no stated order.
+/// Every quad in the dataset, in no stated order, read whole with no write beside it.
 let quads (dataset: Dataset) : Result<Quad list, string> =
-    dataset.Graphs
-    |> List.collect (fun graph ->
-        let name =
-            match Option.ofObj graph.Name with
-            | None -> None
-            | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
-            | Some other -> Some(string other)
+    dataset.Read(fun () ->
+        dataset.Graphs
+        |> List.collect (fun graph ->
+            let name =
+                match Option.ofObj graph.Name with
+                | None -> None
+                | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
+                | Some other -> Some(string other)
 
-        graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found })))
+            graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found }))))
     |> all
 
 let private emptyGraph (name: string option) : Result<IGraph, string> =
