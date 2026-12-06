@@ -4,7 +4,7 @@
 
 **Unit ID:** `foundations`
 **Status:** building 2026-12-03
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 **Plan:** [foundations.md](../plans/foundations.md)
 
 ## Current position
@@ -44,3 +44,4 @@ The repository's first layout is written: the working agreement, the licences, t
 - 2026-12-05: OB-KDR-007 accepted. OB-4 is cut into OB-4a to OB-4d around a plan and an evaluator in a project of their own, and OB-3b is planned at the maintainer's word, to test a writer beside readers on the in-memory graph.
 - 2026-12-05: OB-4a marked building at the maintainer's word.
 - 2026-12-05: OB-4a built. `Obrys.Eligibility` holds the decision, the reader, the plan and the evaluator for concept conditions, with FSharp.Core alone, and `Obrys.Store` implements the reader over a snapshot of its dataset. The evaluator agrees with a model on generated cases, and the laws hold, two of the sketch's in a narrowed form. The [Validation Pack](../validation/OB-4a.md) has the results, LATTICE's disagreements and the questions, and says that the workflow's result on Windows is not yet recorded. TD-05 to TD-08 raised.
+- 2026-12-06: the maintainer's five answers on OB-4a applied. The plan ignores a link of the walked relation with an end outside the scheme's members and lists it as a warning, read by `Evaluation.ignoredLinks`, as LATTICE's plan module and reference evaluator do, recorded as an addendum to OB-KDR-007, and the refusal `LinkLeavesScheme` is removed. The OB-4 sketch's table of assets and its laws now say what the evaluator decides, and T5 of the threat model names the evaluator. 832 tests pass, 76 of them in `Obrys.Eligibility.Tests`, recorded in the [Validation Pack](../validation/OB-4a.md). TD-09 and TD-10 raised.

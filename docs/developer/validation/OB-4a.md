@@ -175,7 +175,7 @@ A walk with no visited set was not run, since the cycle check walks a cyclic sch
 
 - **The plan reads the scheme once.** It holds the members, each member's links sorted, and whether any link exists, so `decide` reads no graph and is pure over the plan and the candidates.
 - **The store's reader is a snapshot.** It indexes the union of the dataset's quads when it is made, so a plan sees one consistent view and a later change is not seen. It is internal, as the dataset is.
-- **`Obrys.Eligibility` has its own term types**, and the store converts. A shared type would need a project both reference.
+- **`Obrys.Eligibility` has its own term types**, and the store converts. A shared type would need a project both reference. Whether the two should share one is open, TD-09.
 - **Fixtures are F# string literals**, so no new kind of directory was needed.
 - **Evidence is deterministic.** The candidates are sorted, the walk takes neighbours in sorted order, and each evidence list is made distinct.
 - **A time must be an `xsd:dateTime` with a zone.** One with no zone is refused as unreadable, since it names no instant.
@@ -204,4 +204,30 @@ The maintainer decided that the plan follows LATTICE's plan module and reference
 | 16 | the plan stops ignoring, holding every link to an IRI and the links of the outsiders it reaches | 15 of 72 in `Obrys.Eligibility.Tests`, among them four of the new examples, the model agreement, the list property, the removal law and the laws L9, L10, L11, L12, L14 and L16, and 2 of 727 in `Obrys.Store.Tests`, the flat fixture scheme and the list over the fixtures |
 
 The seed was reverted, and the tree held no trace of it before the run below.
+
+The sketch's table of assets was amended on the same day, and `ExampleTests.fs` checks each row under the sketch's clause ("The sketch's table of assets, row by row"). T5 of the threat model now names the evaluator as a source of a wrong decision.
+
+### Run, 2026-12-06
+
+Linux x64, .NET SDK 10.0.404, on the tree as committed, by an agent in autonomous mode, each result read in full. The baseline before any change, `dotnet build --configuration Release` then `dotnet test --no-build --configuration Release`, built with 0 warnings and passed 821 tests.
+
+| Command | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Restored all twelve projects, no `NU19xx` report, and no lock file changed. |
+| `dotnet build --no-restore --configuration Release` | Build succeeded, 0 warnings, 0 errors. |
+| `dotnet test --no-build --configuration Release` | Passed. 832 tests, 0 failed, 0 skipped. |
+| the contract's `git grep` for the terms that must not be published | Printed nothing. |
+
+| Test project | Tests | Passed | Before |
+|---|---|---|---|
+| Obrys.Domain.Tests | 6 | 6 | 6 |
+| Obrys.Eligibility.Tests | 76 | 76 | 66 |
+| Obrys.Store.Tests | 727 | 727 | 726 |
+| Obrys.Application.Tests | 13 | 13 | 13 |
+| Obrys.Publication.Tests | 3 | 3 | 3 |
+| Obrys.Web.Tests | 7 | 7 | 7 |
+
+"Before" is the baseline of 2026-12-06, which already held tests added after the run of 2026-12-05. In `Obrys.Eligibility.Tests` two examples left, the refusal and the literal link that listed nothing, and twelve came: seven for ignored links, three for the sketch's table, the property for the list and the surface test of the entry. In `Obrys.Store.Tests` one came, the list over the fixtures.
+
+Not shown: Windows and the workflow, which run after the push, and agreement with LATTICE's compiled query, which is OB-4b. `vyd` still answers nothing of ours here, since this repository's `vyvid.toml` is not trusted on this machine.
 
