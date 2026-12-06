@@ -227,6 +227,40 @@ let tests =
                     Expect.equal (listed "cloud-hosted") (ignored [ broader "hybrid" "database"; broader "message-queue" "cloud" ]) "The hosting models."
                     Expect.equal (listed "open-relational-exactly") (Ok []) "Exact match with a required concept reads no scheme."
 
+                testCase "a cycle among a scheme's members refuses a hierarchical condition and is a warning for an exact and a set condition"
+                <| fun () ->
+                    let cycle = "https://example.org/obrys/cycle/"
+                    let member' (local: string) : Obrys.Eligibility.Term = Obrys.Eligibility.Iri(cycle + local)
+                    let broader = Obrys.Eligibility.Iri "http://www.w3.org/2004/02/skos/core#broader"
+                    let scheme = member' "cyclic-types"
+
+                    Expect.equal
+                        (Evaluation.plan fixtures.Value march (ex "cyclic-hierarchical") |> Result.map ignore)
+                        (Error(Cycle(scheme, broader, member' "c0")))
+                        "The hierarchical condition walks the cycle, and c0 is the first member on it."
+
+                    Expect.equal
+                        (decideAsset fixtures.Value march "cyclic-hierarchical" "cyclicAs" "cyclic-on-cycle")
+                        (Error(Cycle(scheme, broader, member' "c0")))
+                        "A decision is refused with the plan."
+
+                    for condition in [ "cyclic-exact"; "cyclic-set" ] do
+                        Expect.equal
+                            (Evaluation.plan fixtures.Value march (ex condition) |> Result.map Evaluation.warnings)
+                            (Ok [ CycleAmongMembers(scheme, broader, member' "c0") ])
+                            (sprintf "%s warns of the cycle, and of nothing else." condition)
+
+                        expectKind condition "cyclicAs" [ "cyclic-on-cycle", "Permitted"; "cyclic-excluded", "Denied"; "cyclic-outside", "Undetermined OutsideScheme" ]
+
+                testCase "a scheme of the fixtures with no cycle carries no cycle warning"
+                <| fun () ->
+                    for condition in [ "relational"; "not-unsupported"; "cloud-hosted" ] do
+                        let cycles =
+                            Evaluation.plan fixtures.Value march (ex condition)
+                            |> Result.map (Evaluation.warnings >> List.filter (fun warning -> match warning with CycleAmongMembers _ -> true | IgnoredLink _ -> false))
+
+                        Expect.equal cycles (Ok []) condition
+
                 testCase "a decision names the facts it read, from several graphs"
                 <| fun () ->
                     match decideAsset fixtures.Value march "relational" "runsOn" "asset-in-house" with

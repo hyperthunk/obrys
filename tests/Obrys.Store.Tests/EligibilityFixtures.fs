@@ -13,6 +13,7 @@ let prefixes =
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 @prefix tech: <https://example.org/obrys/technology/> .
 @prefix ex:   <https://example.org/obrys/fixture/> .
+@prefix cyc:  <https://example.org/obrys/cycle/> .
 """
 
 /// A small scheme of technology types, which we would ship.
@@ -156,6 +157,39 @@ tech:mainframe-file skos:broader tech:database .
 tech:message-queue skos:broader tech:cloud .
 """
 
+/// A scheme of its own whose members hold a cycle, c0 above c2 above c1 above c0, with c3 beneath c1 off the cycle. Its contract, conditions and assets are its own, so no decision above reads it. The hierarchical condition walks the links and is refused. The exact and the set condition have exclusions only, so they read the scheme and warn of the cycle.
+[<Literal>]
+let cyclic =
+    """
+cyc:cyclic-types a voc:ConceptScheme .
+cyc:c0 a skos:Concept ; skos:inScheme cyc:cyclic-types ; skos:broader cyc:c2 .
+cyc:c1 a skos:Concept ; skos:inScheme cyc:cyclic-types ; skos:broader cyc:c0 .
+cyc:c2 a skos:Concept ; skos:inScheme cyc:cyclic-types ; skos:broader cyc:c1 .
+cyc:c3 a skos:Concept ; skos:inScheme cyc:cyclic-types ; skos:broader cyc:c1 .
+cyc:outside a skos:Concept .
+
+ex:cyclic-contract a voc:SchemeContract ; voc:boundScheme cyc:cyclic-types .
+
+ex:cyclic-hierarchical a elg:Condition ;
+    elg:matchStrategy elg:HierarchicalMatch ; elg:wildcardSemantics elg:NoWildcard ;
+    elg:constrainedByContract ex:cyclic-contract ;
+    elg:excludedConcept cyc:c3 .
+
+ex:cyclic-exact a elg:ExactCondition ;
+    elg:matchStrategy elg:ExactMatch ; elg:wildcardSemantics elg:NoWildcard ;
+    elg:constrainedByContract ex:cyclic-contract ;
+    elg:excludedConcept cyc:c3 .
+
+ex:cyclic-set a elg:SetMembershipCondition ;
+    elg:matchStrategy elg:SetMembership ; elg:wildcardSemantics elg:NoWildcard ;
+    elg:constrainedByContract ex:cyclic-contract ;
+    elg:excludedConcept cyc:c3 .
+
+ex:cyclic-on-cycle ex:cyclicAs cyc:c1 .
+ex:cyclic-excluded ex:cyclicAs cyc:c3 .
+ex:cyclic-outside ex:cyclicAs cyc:outside .
+"""
+
 /// Each part and the graph it is loaded into. The default graph holds the criteria.
 let parts: (string option * string) list =
     [ Some "https://example.org/obrys/fixture/graph/vocabulary", vocabulary
@@ -163,7 +197,8 @@ let parts: (string option * string) list =
       None, criteria
       Some "https://example.org/obrys/fixture/graph/assets", assets
       Some "https://example.org/obrys/fixture/graph/bindings", bindings
-      Some "https://example.org/obrys/fixture/graph/stray", stray ]
+      Some "https://example.org/obrys/fixture/graph/stray", stray
+      Some "https://example.org/obrys/fixture/graph/cyclic", cyclic ]
 
 /// A dataset holding every part.
 let load () : Dataset =
