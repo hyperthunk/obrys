@@ -168,3 +168,74 @@ A plan through the reader costs what its lookups find and not the size of the gr
 - A stored node with no term. None can enter through the entry points, so the error path of `reading` is not exercised.
 
 **Records changed.** `docs/developer/technical-debt.md` closes TD-05 and brings TD-11 up to date. OB-KDR-006's addendum of 2026-12-06 says what the eligibility reader now does under the rule and in its consequences.
+
+## Addendum, 2026-12-06: the store's surface is named operations, closing TD-08's reader
+
+**Run:** 2026-12-06, Linux x64, 4 cores, .NET SDK 10.0.404 on runtime 10.0.15. Authored by an agent in autonomous mode, so each result below was read in full. The code is at commit `79f4db8`.
+
+**What was built.** The maintainer decided on 2026-12-06 that the store's surface is named operations, each taking the lock inside, and that nothing the store protects leaves the module that protects it (OB-KDR-006, addendum of that date).
+
+- `SparqlEngine` is a public module whose declarations are internal but for three. `Dataset` is a record whose representation is private to the module, holding the engine's store and dataset and the lock. `read`, `write`, `graphs` and `merge` are private functions of the module, and only its operations call them.
+- `eligibilityPlan` builds a plan under the read lock through a private reader over the engine's indexes, which keeps the conversion, the equality of our terms, and each term once and sorted. It gives the plan, `EligibilityRefused` with eligibility's refusal, or `StoreFault` where a stored node has no term.
+- `EligibilityReader.fs` is removed. `toEligibility` and `toStore` move into `SparqlEngine`, internal.
+- `runQuery` is unchanged. `runUpdate`, `addTriples` and `loadTurtle` stay internal, and their comments say that named writes arrive with OB-3c.
+
+| Signature | Accessibility | Change |
+|---|---|---|
+| `SparqlEngine.Dataset`, with `static member Create : unit -> Dataset` | public, representation private | was a class with internal `Engine`, `Flush`, `Graphs`, `Read`, `Write` and `Merge` |
+| `SparqlEngine.PlanFailure = EligibilityRefused of Refusal \| StoreFault of reason: string` | public | new |
+| `SparqlEngine.eligibilityPlan : Dataset -> ResolutionContext -> Obrys.Eligibility.Term -> Result<Plan, PlanFailure>` | public | new |
+| `runQuery : Dataset -> string -> Result<QueryResult, Failure>` | internal | unchanged |
+| `runUpdate : Dataset -> string -> Result<unit, Failure>` | internal | unchanged |
+| `addTriples : Dataset -> string option -> Triple list -> Result<unit, string>` | internal | unchanged |
+| `loadTurtle : Dataset -> string option -> string -> Result<unit, Failure>` | internal | unchanged |
+| `quads : Dataset -> Result<Quad list, string>` | internal | unchanged |
+| `inspectQuery`, `inspectUpdate`, `replaceCalls`, `upstreamEncodeForUri`, `toEligibility`, `toStore`, and the types `Term`, `Triple`, `Quad`, `QueryResult`, `Failure`, `UpstreamLiteral` | internal | unchanged, or moved from `EligibilityReader` |
+| `EligibilityReader.withReader`, `SparqlEngine.reading`, the interface `Lookups` | | removed |
+
+**What F#'s accessibility cannot express.** F# compiles a private function, a private type and a record's private representation to IL `internal`, so another file of `Obrys.Store`, and `Obrys.Store.Tests` through `InternalsVisibleTo`, could reach `read`, `write`, the reader and the dataset's fields by reflection. The F# compiler refuses them in source outside the module, and the reflection test pins them by name. The parse-level modules `EncodeForUri`, `Replacement` and `Check` compile before `SparqlEngine` and name the parser's types and nodes, which the maintainer allows, and the test holds that they name no store, graph, dataset, lock or reader.
+
+**Tests.**
+
+- `SurfaceTests` has five tests over the compiled assembly. Outside `SparqlEngine` and the parse-level modules, no reachable member names a type of the engine, the lock or `IGraphReader`, and none takes a function beside a dataset. Inside `SparqlEngine`, the members that name one of those or take a function are 29 private ones, listed. The public surface is listed whole and names none of them. The dataset declares the members listed, and only `Create` and `ToString` are public.
+- The two per-lookup properties of the reader become one, that the plan `eligibilityPlan` builds is the plan over a copy of every quad, `CopyingReader`, at two times and scopes. It runs over generated datasets shaped as eligibility reads them, with a condition in every strategy and defect, contracts, bound schemes and bindings with closures, members and links of the relation to any term, noise, and every kind of term and spelling, placed in the default graph and three named ones, some triples in two. Of 400 plans in a sample of 200 datasets, 163 were built and the rest refused for each kind of refusal. No per-lookup door was kept.
+- The examples over the fixtures read their candidates from a copy of the fixtures and decide from the plan `eligibilityPlan` gives. The test that a reader kept past its function fails is gone with the reader, and in its place a plan given before a write decides as before and a new plan sees the write.
+- In `ConcurrencyTests` the reader beside the two writers and the property that a later write does not change what the reader gave are removed, since plans and queries hold both. The nested-call test is removed, since no operation runs a caller's function. The test that a write waits for a reader in progress becomes "a write waits for a plan being built, which sees none of it". A writer flips a condition between requiring A and not negated and requiring B and negated, in one update each, over a scheme of 2,004 members, while four threads build plans. Both forms decide a beneath A Permitted and b beneath B Denied, and a plan that read the required concept before a flip and the negation after it decides them the other way. It runs until 60 plans and 40 flips. "Plans built beside two writers" builds through `eligibilityPlan`.
+- `Obrys.Application.Tests` gains a test that an empty dataset's plan is refused `NoMatchStrategy`, which shows the operation is public to the application.
+
+**Commands and results.**
+
+| Command | Result |
+|---|---|
+| baseline, before any change of the day, `mise exec -- dotnet build --configuration Release` then `mise exec -- dotnet test --no-build --configuration Release` | Build succeeded, 0 warnings, 0 errors. 884 tests passed |
+| `mise exec -- dotnet restore --locked-mode` | Restored all twelve projects, no `NU19xx` report, no lock file changed |
+| `mise exec -- dotnet build --configuration Release` | Build succeeded, 0 warnings, 0 errors |
+| `mise exec -- dotnet test --no-build --configuration Release` | Passed. 889 tests, 0 failed, 0 skipped, in 28.3 s |
+| the five tests of `ConcurrencyTests`, ten times with `mise exec -- dotnet tests/Obrys.Store.Tests/bin/Release/net10.0/Obrys.Store.Tests.dll --filter "Entry points called together"` | 10 of 10 runs passed 5 of 5, each in 6.5 to 10.4 s |
+
+| Test project | Tests | Passed | Before | Time alone |
+|---|---|---|---|---|
+| Obrys.Domain.Tests | 6 | 6 | 6 | 0.5 s |
+| Obrys.Eligibility.Tests | 120 | 120 | 118 | 23.9 s |
+| Obrys.Store.Tests | 739 | 739 | 737 | 15.2 s |
+| Obrys.Application.Tests | 14 | 14 | 13 | 0.5 s |
+| Obrys.Publication.Tests | 3 | 3 | 3 | 0.2 s |
+| Obrys.Web.Tests | 7 | 7 | 7 | 0.3 s |
+
+The Store count is six tests removed and eight added. No package was added, no lock file changed, `Obrys.Eligibility` still references no package and no project, and only `Obrys.Store` names a dotNetRDF type.
+
+**Seeded faults.** Each was applied, the tests were run, and the change was reverted from a saved copy. The totals above come from the run after the last revert.
+
+| # | Seeded fault | What failed |
+|---|---|---|
+| 1 | `eligibilityPlan` takes no lock | in 3 of 3 runs, "a write waits for a plan being built", 48 to 104 plans of 63 deciding a or b the other way beside 1,563 to 2,362 flips, and in 2 of 3 runs "plans built beside two writers", 5 and 10 findings |
+| 2 | a lookup keeps every triple the index gives, with no test of our terms' equality | the plan property, the store's plan differing from the copy's at the first time |
+| 3 | the reader reads the default graph alone | the plan property |
+| 4 | an `internal withReader` taking a dataset and a function of a reader, in a module of its own after `SparqlEngine` | the surface test outside the owner |
+| 5 | an `internal reading` inside `SparqlEngine` that runs a caller's function of a reader under the lock | the surface test inside the owner, naming `SparqlEngine.reading` |
+| 6 | `read` made public | the public surface test, naming `SparqlEngine.read` |
+| 7 | the reader gives a term once for each graph that holds it, with no `distinct` | nothing. The plan reads every answer distinct itself, so a duplicate changes no plan. The reader's promise to give each term once is no longer tested on its own, and is now private to the plan's build |
+
+**What could not be shown.** Windows and the workflow, which run after the push. That the lock is enough, beyond the runs above. The fault path `StoreFault`, since no node without a term can enter through the operations. How long a writer waits behind plans of a scheme of real size, which BL-07 measures.
+
+**Records changed.** OB-KDR-006 gains an addendum on the store's surface, and its rule of the earlier addendum names `eligibilityPlan` for `withReader`. OB-KDR-007's consequence on the consistent view says the store builds the plan. `docs/developer/technical-debt.md` closes TD-08's second half and keeps its first, L13, open, and brings TD-09 and TD-11 up to date.
