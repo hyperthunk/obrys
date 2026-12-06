@@ -101,7 +101,7 @@ Each row holds the same quads, which the digest confirmed.
 | `pairs`, the two pair indexes our reads use | subject-predicate and predicate-object | 770 / 738 / 737 | 34.6 s | a lookup by subject alone or by object alone scans the store, 1.3 s and 2.6 s at 5 million (see 3b) |
 | `none`, `NonIndexedGraph` | none | 305 / 294 / 295 | 12.7 s | every lookup scans. 1.1 s for subject and predicate at 5 million and 14.8 s for ancestors of a concept |
 
-The `three` row trades badly. It has about 40 percent of the default's memory and still scans for the pair lookups the walks use. The `pairs` row has 58 percent of the default's memory and serves every read of section 3 as fast as the default.
+The `three` row trades badly. It has about 40 percent of the default's memory and still scans for the pair lookups the walks use. The `pairs` row has 58 percent of the default's memory and serves every read of section 3 from an index, at the same order of magnitude as the default and up to a few times slower in the unwarmed samples of 3b.
 
 ### 2. Rebuild
 
@@ -129,7 +129,7 @@ Where the time goes. Reading and decoding the log lines and making the nodes, wi
 
 ### 2b. Rebuild under other GC settings, indexed collection
 
-Server GC on four cores cut the pause and the time by more than any other setting. A 512 MiB gen0 budget helped a little, and turning concurrent collection off made no consistent difference.
+Server GC on four cores cut the pause and the time by more than any other setting of the collector. A 512 MiB gen0 budget helped a little, and turning concurrent collection off made no consistent difference.
 
 | Triples | From | Workstation, concurrent (default) | Server | Workstation, not concurrent | `GCgen0size` of 512 MiB |
 |---|---|---|---|---|---|
@@ -193,12 +193,12 @@ After the batches the count and the digest were unchanged at every size. On a gr
 
 ## What it means
 
-- **The in-memory graph is workable at 5 million, and what it costs is memory.** The default graph holds 5,000,009 triples in 6.0 GiB of heap, a working set of 6.8 to 8.1 GiB after it and a peak of 7.0 to 8.2 GiB while loading. Reads stay in microseconds, a hierarchy walk returning 34,000 assets takes tens of milliseconds, and a 100-quad write takes about half a millisecond. A host that cannot give a process 9 GiB cannot hold a deployment of this size with the default collection. The `pairs` collection halves the memory, to 3.4 GiB of heap at 5 million, and leaves the walks as fast as they were, but then a lookup by subject alone or by object alone scans the store. We did not check which reads the store needs beyond those of the evaluator.
+- **The in-memory graph is workable at 5 million, and what it costs is memory.** The default graph holds 5,000,009 triples in 6.0 GiB of heap, a working set of 6.8 to 8.1 GiB after it and a peak of 7.0 to 8.2 GiB while loading. Reads stay in microseconds, a hierarchy walk returning 34,000 assets takes tens of milliseconds, and a 100-quad write takes about half a millisecond. A host that cannot give a process 9 GiB cannot hold a deployment of this size with the default collection. The `pairs` collection halves the memory, to 3.4 GiB of heap at 5 million, and leaves the walks at the same order of magnitude, up to a few times slower in the samples of 3b, but then a lookup by subject alone or by object alone scans the store. We did not check which reads the store needs beyond those of the evaluator.
 - **Replay without snapshots is not ruled out at this size, and it is bounded by the log and not by the state.** The log we replayed holds about as many lines as the final quads, plus 3 percent of removals. Replay ran at 61,000 to 64,000 final triples a second (65,000 to 68,000 log lines), so it took 80 s for 5 million on the default collector and 51 s under server GC. A log that holds the history of edits is longer than its final state, and the replay time rises by 15 s per million lines on the default collector and 10 s per million under server GC. A log ten times longer than the state would take 13 minutes at 5 million on the default collector. That is the case for a snapshot, and we see no other.
 - **A snapshot saves the history and not the loading.** Loading the same final state from our binary form took 59 s against 80 s for the replay at 5 million (40 s against 51 s under server GC), so it is about 1.3 times faster for equal state, since both end in the same assertions into the same indexes. The library's N-Quads parser was slower than the other forms, 129 s at 5 million, and gzip changed nothing but the file size. The binary snapshot is 82 MiB against 668 MiB for N-Quads, and 29 MiB gzipped. A snapshot at an entry number plus a replay of the tail after it would bound the start-up by the tail.
 - **The start-up costs are mostly the collector and the indexes, so they can be moved.** Between 40 and 50 percent of every indexed load is GC pause. Server GC cut the 5 million replay from 80 s to 51 s and the binary load from 59 s to 40 s. Fewer indexes cut it more, to 35 s for the `pairs` collection and 26 s for `three`, at the costs in section 1b. Load time scales linearly with triples under every setting.
 - **The graph API's writes did not slow at size.** Assert and retract of 100 quads stayed near half a millisecond from 1 to 5 million.
-- **The evaluator's reads are not the constraint.** They are fast on the default collection and on `pairs`, so the choice between them is memory against the two single-term lookups.
+- **The evaluator's reads are not the constraint.** They are fast on the default collection and of the same order on `pairs`, so the choice between them is memory against the two single-term lookups.
 
 ## Limits of the measurement
 
