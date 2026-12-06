@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// What the store promises when its entry points are called on one dataset from several threads (OB-3b, and OB-KDR-006's addendum of 2026-12-06, Proposed). A result already given is not changed by a later write, readers with no writer agree with one reader alone, and a write excludes readers, so no reader sees part of a write.
+/// What the store promises when its entry points are called on one dataset from several threads (OB-3b, and OB-KDR-006's addendum of 2026-12-06, accepted for the time being). A result already given is not changed by a later write, readers with no writer agree with one reader alone, a write excludes readers, so no reader and no plan built through the eligibility reader sees part of a write, a write waits for a reader in progress, and a call that would take the lock again inside the eligibility reader's function fails at once.
 ///
 /// A test here fails on a wrong result or an exception. Its threads are bounded, and one still running at the bound, which is far above their running time, fails the test as a hang.
 module Obrys.Store.Tests.ConcurrencyTests
@@ -120,9 +120,8 @@ let private byQuads (dataset: Dataset) : string option =
         |> Option.orElse (triples |> List.filter (fun t -> t.Predicate = iri "member") |> List.countBy (fun t -> sprintf "%A" t.Subject) |> checkMembers)
     | Error reason -> Some reason
 
-let private bySnapshot (dataset: Dataset) : string option =
-    match EligibilityReader.snapshot dataset with
-    | Ok reader ->
+let private byReader (dataset: Dataset) : string option =
+    EligibilityReader.withReader dataset (fun reader ->
         let at (term: Term) = EligibilityReader.toEligibility term
 
         let seen =
@@ -140,15 +139,15 @@ let private bySnapshot (dataset: Dataset) : string option =
                   let n = reader.Objects(at (iri (sprintf "batch/%d" b)), at (iri "member")) |> List.length
                   sprintf "batch %d" b, (if n = 0 then members else n) ]
 
-        checkGenerations seen |> Option.orElse (checkMembers reached)
-    | Error reason -> Some reason
+        checkGenerations seen |> Option.orElse (checkMembers reached))
+    |> Result.defaultWith Some
 
 /// The four readers, each by an entry point the store offers. Each gives what it found wrong.
 let private readers: (string * (Dataset -> string option)) list =
     [ "runQuery for the generations", generationsByQuery
       "runQuery for the members", membersByQuery
       "quads", byQuads
-      "the eligibility reader's snapshot", bySnapshot ]
+      "the eligibility reader", byReader ]
 
 let private seeded () : Dataset =
     let dataset = Dataset()
@@ -257,6 +256,139 @@ let private laterWrite (dataset: Dataset) : unit =
     ok "CLEAR ALL" (runUpdate dataset "CLEAR ALL")
     ok "the new triple" (addTriples dataset None [ { Subject = iri "later"; Predicate = iri "p"; Object = iri "later" } ])
 
+// ---------------------------------------------------------------------------------------------- plans beside writers
+
+let private skos = "http://www.w3.org/2004/02/skos/core#"
+let private elg = "https://www.nebularis.org/neuro-semantic/lattice/eligibility#"
+let private voc = "https://www.nebularis.org/neuro-semantic/lattice/vocabulary#"
+let private toggled = 40
+let private toggles = 150
+let private additions = 150
+let private added = 25
+let private vocabulary = ns + "graph/vocabulary"
+let private additionsGraph = ns + "graph/additions"
+
+/// Moves every toggled concept from beneath the required concept to beneath the other root, or back, in one update. A plan that sees part of it decides some toggled concepts one way and some the other.
+[<Literal>]
+let private toggle =
+    "DELETE { ?c <http://www.w3.org/2004/02/skos/core#broader> ?old } INSERT { ?c <http://www.w3.org/2004/02/skos/core#broader> ?new } WHERE { ?c <https://example.org/obrys/concurrency/toggled> true ; <http://www.w3.org/2004/02/skos/core#broader> ?old . BIND(IF(?old = <https://example.org/obrys/concurrency/required>, <https://example.org/obrys/concurrency/other>, <https://example.org/obrys/concurrency/required>) AS ?new) }"
+
+/// A scheme of the required concept, another root and the toggled concepts beneath the required one, a contract bound to it, and a hierarchical condition that requires the required concept. The scheme's membership is in a named graph and the links in the default graph, so a plan reads their union.
+let private planned () : Dataset =
+    let dataset = Dataset()
+    let scheme = iri "scheme"
+    let inScheme = Iri(skos + "inScheme")
+    let concept (local: string) = { Subject = iri local; Predicate = inScheme; Object = scheme }
+
+    ok "the scheme" (addTriples dataset (Some vocabulary) ([ concept "required"; concept "other" ] @ [ for t in 1..toggled -> concept (sprintf "toggled/%d" t) ]))
+
+    ok
+        "the links"
+        (addTriples
+            dataset
+            None
+            [ for t in 1..toggled do
+                  yield { Subject = iri (sprintf "toggled/%d" t); Predicate = Iri(skos + "broader"); Object = iri "required" }
+                  yield { Subject = iri (sprintf "toggled/%d" t); Predicate = iri "toggled"; Object = Literal("true", None, Some "http://www.w3.org/2001/XMLSchema#boolean") } ])
+
+    ok
+        "the condition"
+        (addTriples
+            dataset
+            None
+            [ { Subject = iri "contract"; Predicate = Iri(voc + "boundScheme"); Object = scheme }
+              { Subject = iri "condition"; Predicate = Iri(elg + "matchStrategy"); Object = Iri(elg + "HierarchicalMatch") }
+              { Subject = iri "condition"; Predicate = Iri(elg + "constrainedByContract"); Object = iri "contract" }
+              { Subject = iri "condition"; Predicate = Iri(elg + "requiredConcept"); Object = iri "required" } ])
+
+    dataset
+
+/// One batch the graph API writer adds, concepts of the scheme beneath the required concept, each a member and a link. A plan that sees part of it decides some of them Permitted and others not.
+let private addition (b: int) : Triple list =
+    [ for m in 1..added do
+          yield { Subject = iri (sprintf "added/%d/%d" b m); Predicate = Iri(skos + "inScheme"); Object = iri "scheme" }
+          yield { Subject = iri (sprintf "added/%d/%d" b m); Predicate = Iri(skos + "broader"); Object = iri "required" } ]
+
+let private decisionKind (plan: Obrys.Eligibility.Plan) (concept: string) : string =
+    let offered: Obrys.Eligibility.Fact = { Subject = EligibilityReader.toEligibility (iri "question"); Property = EligibilityReader.toEligibility (iri "offers"); Value = EligibilityReader.toEligibility (iri concept) }
+
+    match Obrys.Eligibility.Evaluation.decide plan [ offered ] with
+    | Obrys.Eligibility.Permitted _ -> "Permitted"
+    | Obrys.Eligibility.Denied _ -> "Denied"
+    | Obrys.Eligibility.Undetermined(reason, _) -> "Undetermined " + string reason
+
+/// What a plan built beside the writers decides wrongly. The toggled concepts are all Permitted or all Denied, and each batch's concepts are all Permitted or all outside the scheme.
+let private checkPlan (plan: Obrys.Eligibility.Plan) : string option =
+    let toggledKinds = [ for t in 1..toggled -> decisionKind plan (sprintf "toggled/%d" t) ] |> List.distinct
+
+    match toggledKinds with
+    | [ "Permitted" ]
+    | [ "Denied" ] ->
+        [ 1..additions ]
+        |> List.tryPick (fun b ->
+            match [ for m in 1..added -> decisionKind plan (sprintf "added/%d/%d" b m) ] |> List.distinct with
+            | [ "Permitted" ]
+            | [ "Undetermined OutsideScheme" ] -> None
+            | kinds -> Some(sprintf "batch %d decides %A" b kinds))
+    | kinds -> Some(sprintf "the toggled concepts decide %A" kinds)
+
+let private march: Obrys.Eligibility.ResolutionContext = { At = DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero); Scopes = Set.empty }
+
+/// Two writers, one toggling by SPARQL update and one adding by the graph API, and four threads building plans through the eligibility reader, all on one dataset. Gives what went wrong.
+let private runPlansBesideWriters () : string list =
+    let dataset = planned ()
+    let wrong = ConcurrentQueue<string>()
+    let writing = ref 2
+    let condition = EligibilityReader.toEligibility (iri "condition")
+
+    let writer (name: string) (step: int -> Result<unit, string>) (count: int) () =
+        try
+            for i in 1..count do
+                match step i with
+                | Ok() -> ()
+                | Error reason -> wrong.Enqueue(sprintf "%s %d: %s" name i reason)
+        finally
+            Interlocked.Decrement(&writing.contents) |> ignore
+
+    let planner () =
+        let mutable plans = 0
+
+        while Volatile.Read(&writing.contents) > 0 || plans = 0 do
+            try
+                match EligibilityReader.withReader dataset (fun reader -> Obrys.Eligibility.Evaluation.plan reader march condition) with
+                | Ok(Ok plan) ->
+                    match checkPlan plan with
+                    | Some problem -> wrong.Enqueue(sprintf "a plan saw part of a write: %s" problem)
+                    | None -> ()
+                | Ok(Error refusal) -> wrong.Enqueue(sprintf "a plan was refused: %A" refusal)
+                | Error reason -> wrong.Enqueue(sprintf "the reader failed: %s" reason)
+            with error ->
+                wrong.Enqueue(sprintf "a plan raised %s: %s" (error.GetType().FullName) error.Message)
+
+            plans <- plans + 1
+
+    let raised =
+        together (
+            [ writer "runUpdate" (fun _ -> runUpdate dataset toggle |> Result.mapError (sprintf "%A")) toggles
+              writer "addTriples" (fun b -> addTriples dataset (Some additionsGraph) (addition b)) additions ]
+            @ [ for _ in 1..4 -> planner ]
+        )
+
+    let final =
+        match EligibilityReader.withReader dataset (fun reader -> Obrys.Eligibility.Evaluation.plan reader march condition) with
+        | Ok(Ok plan) ->
+            // An even number of toggles leaves the toggled concepts beneath the required one, and every batch is in.
+            let kinds = [ for t in 1..toggled -> decisionKind plan (sprintf "toggled/%d" t) ] @ [ for b in 1..additions do for m in 1..added -> decisionKind plan (sprintf "added/%d/%d" b m) ]
+
+            match List.distinct kinds with
+            | [ "Permitted" ] -> []
+            | other -> [ sprintf "the plan after every write decides %A, where Permitted alone holds" other ]
+        | other -> [ sprintf "the plan after every write gave %A" other ]
+
+    (raised |> List.map (fun error -> sprintf "a call raised %s: %s" (error.GetType().FullName) error.Message))
+    @ List.ofSeq wrong
+    @ final
+
 [<Tests>]
 let tests =
     testList
@@ -272,21 +404,93 @@ let tests =
               ((formatResult given = before) |> Prop.label "the result given is unchanged")
               .&. ((formatResult again = [ "o=<" + ns + "later>, p=<" + ns + "p>, s=<" + ns + "later>" ]) |> Prop.label "a new query sees the write"))
 
-          testPropertyWithConfig enginePropertyConfig "the eligibility reader's snapshot is not changed by a later write"
+          testPropertyWithConfig enginePropertyConfig "what the eligibility reader gave is not changed by a later write"
           <| Prop.forAll placed (fun triples ->
               let dataset = datasetOf triples
-              let reader = EligibilityReader.snapshot dataset |> ok "the snapshot"
+              let copy = CopyingReader.copy dataset |> ok "the copy"
               let terms = triples |> List.collect (fun (_, t) -> [ t.Subject; t.Predicate; t.Object ]) |> List.distinct |> List.map EligibilityReader.toEligibility
-              let ask () = [ for a in terms do for b in terms -> reader.Objects(a, b), reader.Subjects(a, b) ]
-              let before = ask ()
+              let ask (reader: Obrys.Eligibility.IGraphReader) = [ for a in terms do for b in terms -> reader.Objects(a, b), reader.Subjects(a, b) ]
+              let given = EligibilityReader.withReader dataset ask |> ok "the reader"
               laterWrite dataset
 
-              let fresh = EligibilityReader.snapshot dataset |> ok "a new snapshot"
               let later = EligibilityReader.toEligibility (iri "later")
               let p = EligibilityReader.toEligibility (iri "p")
+              let fresh = EligibilityReader.withReader dataset (fun reader -> reader.Objects(later, p)) |> ok "a new reader"
 
-              ((ask () = before) |> Prop.label "the snapshot answers as before")
-              .&. ((fresh.Objects(later, p) = [ later ]) |> Prop.label "a new snapshot sees the write"))
+              ((given = ask copy) |> Prop.label "the answers given are those of a copy made before the write")
+              .&. ((fresh = [ later ]) |> Prop.label "a new reader sees the write"))
+
+          testCase "a call of another entry point inside the reader's function fails at once, and leaves the dataset usable"
+          <| fun () ->
+              let dataset = seeded ()
+
+              let calls: (string * (Dataset -> unit)) list =
+                  [ "quads", (fun inner -> quads inner |> ignore)
+                    "runQuery", (fun inner -> runQuery inner generations |> ignore)
+                    "runUpdate", (fun inner -> runUpdate inner nextGeneration |> ignore)
+                    "addTriples", (fun inner -> addTriples inner None (batch 1) |> ignore)
+                    "loadTurtle", (fun inner -> loadTurtle inner None "<https://example.org/obrys/concurrency/s> <https://example.org/obrys/concurrency/p> 1 ." |> ignore)
+                    "withReader", (fun inner -> EligibilityReader.withReader inner ignore |> ignore) ]
+
+              for name, call in calls do
+                  match together [ fun () -> EligibilityReader.withReader dataset (fun _ -> call dataset) |> ignore ] with
+                  | [ :? LockRecursionException ] -> ()
+                  | other -> failtestf "%s inside the reader's function gave %A, where LockRecursionException at once holds" name other
+
+              let after =
+                  together
+                      [ fun () ->
+                            ok "a write after" (runUpdate dataset nextGeneration)
+                            ok "a read after" (EligibilityReader.withReader dataset ignore) ]
+
+              Expect.isEmpty after "A write or a read after the failed calls raised."
+              Expect.equal (generationsByQuery dataset) None "The slots do not share one generation after the write."
+
+          testCase "a write waits for a reader in progress, which sees none of it"
+          <| fun () ->
+              let dataset = seeded ()
+              let entered = new ManualResetEventSlim(false)
+              let started = new ManualResetEventSlim(false)
+              let release = new ManualResetEventSlim(false)
+              let written = ref false
+              let writtenWhileHeld = ref true
+              let seen = ref ([], [])
+              let first = EligibilityReader.toEligibility (iri "batch/1")
+              let memberOf = EligibilityReader.toEligibility (iri "member")
+
+              let raised =
+                  together
+                      [ fun () ->
+                            seen.Value <-
+                                EligibilityReader.withReader dataset (fun reader ->
+                                    let before = reader.Objects(first, memberOf)
+                                    entered.Set()
+                                    release.Wait bound |> ignore
+                                    before, reader.Objects(first, memberOf))
+                                |> ok "the reader"
+                        fun () ->
+                            entered.Wait bound |> ignore
+                            started.Set()
+                            ok "the write" (addTriples dataset None (batch 1))
+                            Volatile.Write(&written.contents, true)
+                        fun () ->
+                            // The writer is given a quarter of a second to finish while the reader holds the lock. It cannot finish, whatever the time, while the lock holds.
+                            started.Wait bound |> ignore
+                            Thread.Sleep 250
+                            writtenWhileHeld.Value <- Volatile.Read(&written.contents)
+                            release.Set() ]
+
+              Expect.isEmpty raised "A thread raised."
+              Expect.isFalse writtenWhileHeld.Value "The write finished while a reader held the dataset."
+              Expect.equal seen.Value ([], []) "The reader saw part or all of the write while it held the dataset."
+              Expect.isTrue written.Value "The write did not finish after the reader ended."
+              Expect.equal (EligibilityReader.withReader dataset (fun reader -> reader.Objects(first, memberOf) |> List.length)) (Ok members) "A new reader does not see the whole write."
+
+          testCase "plans built through the reader beside two writers never raise and never see part of a write"
+          <| fun () ->
+              match runPlansBesideWriters () with
+              | [] -> ()
+              | wrong -> failtestf "%d things went wrong, the first of them:\n%s" (List.length wrong) (wrong |> List.distinct |> List.truncate 5 |> String.concat "\n")
 
           testCase "readers with no writer agree with one reader alone"
           <| fun () ->

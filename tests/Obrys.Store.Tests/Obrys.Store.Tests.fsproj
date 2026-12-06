@@ -23,6 +23,7 @@
     <Compile Include="NamespaceTests.fs" />
     <Compile Include="RegistrationTests.fs" />
     <Compile Include="EligibilityFixtures.fs" />
+    <Compile Include="CopyingReader.fs" />
     <Compile Include="EligibilityReaderTests.fs" />
     <Compile Include="ConcurrencyTests.fs" />
   </ItemGroup>

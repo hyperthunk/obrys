@@ -40,7 +40,7 @@ type Failure =
     /// The engine raised an RDF exception while evaluating.
     | EvaluationFailed of message: string
 
-/// The dataset the engine evaluates over, held in memory. Several threads may call the entry points on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, Proposed).
+/// The dataset the engine evaluates over, held in memory. Several threads may call the entry points on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, accepted for the time being).
 [<Sealed>]
 type Dataset() =
     let store = new TripleStore()
@@ -224,6 +224,81 @@ let quads (dataset: Dataset) : Result<Quad list, string> =
 
             graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found }))))
     |> all
+
+/// The node a term names, for a lookup, or none where no node of the engine can be made from it, so no stored triple holds it.
+let private toNode (term: Term) : INode option =
+    match term with
+    | Iri iri ->
+        match Uri.TryCreate(iri, UriKind.Absolute) with
+        | true, made -> Some(UriNode made :> INode)
+        | _ -> None
+    | Blank id -> Some(BlankNode id :> INode)
+    | Literal(lexical, Some language, _) -> Some(LiteralNode(lexical, language, false) :> INode)
+    | Literal(lexical, None, Some datatype) ->
+        match Uri.TryCreate(datatype, UriKind.Absolute) with
+        | true, made -> Some(LiteralNode(lexical, made, false) :> INode)
+        | _ -> None
+    | Literal(lexical, None, None) -> Some(LiteralNode(lexical, false) :> INode)
+
+/// Raised inside `reading` when a stored node has no term, and turned into an error there. A node of that kind cannot enter through the store's entry points, so it is a fault and never a refusal.
+exception Unrepresentable of string
+
+/// What a reader asks of the dataset inside `reading`. Each answer is a list of our own terms, taken from the engine's indexes over the union of every graph, the default graph and each named one, in no stated order and with a term once for each triple that holds it. It is valid only while the function given to `reading` runs.
+type Lookups =
+    /// The objects of the triples with this subject and predicate.
+    abstract Objects: subject: Term * predicate: Term -> Term list
+    /// The subjects of the triples with this predicate and object.
+    abstract Subjects: predicate: Term * object: Term -> Term list
+
+/// Lookups over the engine's indexes, closed when the use that holds them ends.
+[<Sealed>]
+type private IndexLookups(graphs: IGraph list) =
+    // Set once when the use ends, so a lookup kept past it fails clearly instead of reading an index beside a writer.
+    let mutable closed = false
+
+    let convert (node: INode) : Term =
+        match toTerm node with
+        | Ok term -> term
+        | Error reason -> raise (Unrepresentable reason)
+
+    // Each graph's lookup is copied into a list at once, since the engine returns the live set of its index. A triple is kept only where its terms equal the ones asked for, so the answer is the one our own terms give, whatever wider equality the engine's index uses, for example a language tag in another case.
+    let find (first: Term) (second: Term) (lookup: IGraph -> INode -> INode -> seq<VDS.RDF.Triple>) (matches: Triple -> bool) (pick: Triple -> Term) : Term list =
+        if System.Threading.Volatile.Read(&closed) then
+            invalidOp "A reader was used after the function it was given to had returned, when it no longer holds the dataset's read lock."
+
+        match toNode first, toNode second with
+        | Some one, Some other ->
+            graphs
+            |> List.collect (fun graph -> lookup graph one other |> Seq.toList)
+            |> List.choose (fun triple ->
+                let found = { Subject = convert triple.Subject; Predicate = convert triple.Predicate; Object = convert triple.Object }
+                if matches found then Some(pick found) else None)
+        | _ -> []
+
+    member _.Close() : unit = System.Threading.Volatile.Write(&closed, true)
+
+    interface Lookups with
+        member _.Objects(subject, predicate) =
+            find subject predicate (fun graph s p -> graph.GetTriplesWithSubjectPredicate(s, p)) (fun t -> t.Subject = subject && t.Predicate = predicate) (fun t -> t.Object)
+
+        member _.Subjects(predicate, object) =
+            find predicate object (fun graph p o -> graph.GetTriplesWithPredicateObject(p, o)) (fun t -> t.Predicate = predicate && t.Object = object) (fun t -> t.Subject)
+
+/// Runs a function over lookups of the engine's own indexes with the dataset's read lock held for the whole of it, and gives its result, or an error where a lookup met a stored node that has no term. No write runs while it does, and readers run beside it.
+///
+/// The function must not call the store's other entry points, nor `reading` again. The lock refuses recursion, so such a call on the same dataset raises `LockRecursionException` at once and never waits. Nothing the function returns may hold the lookups, which fail once it has returned. A lookup costs one index lookup in each graph and a copy of what it found, never a copy of the dataset.
+let reading (dataset: Dataset) (use': Lookups -> 'a) : Result<'a, string> =
+    dataset.Read(fun () ->
+        // Nothing inside takes the lock again. The graphs are listed once, under the lock, and each lookup reads the indexes alone.
+        let lookups = IndexLookups(dataset.Graphs)
+
+        try
+            try
+                Ok(use' lookups)
+            with Unrepresentable reason ->
+                Error reason
+        finally
+            lookups.Close())
 
 let private emptyGraph (name: string option) : Result<IGraph, string> =
     try
