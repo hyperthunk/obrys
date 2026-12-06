@@ -13,6 +13,7 @@ let private technology: Case =
     { Members = [ "c0"; "c1"; "c2"; "c3" ]
       Outsiders = [ "o0" ]
       Links = [ "c1", "c0"; "c2", "c0"; "c3", "c1" ]
+      Stray = []
       Noise = []
       Matching = ByHierarchy
       Walked = Broader
@@ -152,6 +153,73 @@ let tests =
                     Expect.equal (outcome case [ "alone" ]) (Ok D) "The otherwise row of the table." ]
 
           testList
+              "Links that leave the scheme are ignored and listed (OB-KDR-007, addendum of 2026-12-06)"
+              [ let broader (lower: string) (upper: string) = fact (concept lower) (skosTerm "broader") (concept upper)
+
+                testCase "a link out of the scheme and one into it from a concept outside are ignored, and the plan lists both"
+                <| fun () ->
+                    let case = { technology with Stray = [ "c2", "o0"; "o0", "c1" ] }
+                    Expect.equal (outcome case [ "c2" ]) (Ok D) "c2 is still beneath c0 alone."
+                    Expect.equal (outcome case [ "c3" ]) (Ok D) "c3 is still excluded."
+                    Expect.equal (outcome case [ "o0" ]) (Ok(U OutsideScheme)) "o0 is still outside the scheme."
+
+                    match Evaluation.plan (reader (graphOf case)) context condition with
+                    | Ok plan -> Expect.equal (Evaluation.ignoredLinks plan) [ broader "c2" "o0"; broader "o0" "c1" ] "Both links, sorted."
+                    | Error refused -> failtestf "The plan was refused: %A" refused
+
+                testCase "a route from a member through a concept outside the scheme to another member does not connect them"
+                <| fun () ->
+                    let case = { technology with Excluded = []; Stray = [ "c2", "o0"; "o0", "c1" ] }
+                    Expect.equal (outcome case [ "c2" ]) (Ok D) "c2 reaches c1 only through o0, so it is not beneath c1."
+                    Expect.equal (outcome case [ "c3" ]) (Ok P) "c3 is beneath c1 within the scheme."
+
+                testCase "a scheme whose only links are ignored ones is read as flat (L14)"
+                <| fun () ->
+                    let case = { technology with Links = []; Stray = [ "c2", "o0"; "o0", "c1" ] }
+                    Expect.equal (outcome case [ "c2" ]) (Ok(U NoHierarchy)) "c2 cannot be placed."
+                    Expect.equal (outcome case [ "c1" ]) (Ok P) "c1 is named as required."
+                    Expect.equal (outcome case [ "c3" ]) (Ok D) "c3 is named as excluded (L10)."
+
+                testCase "a cycle that passes through a concept outside the scheme is no cycle of the scheme, and the plan is built"
+                <| fun () ->
+                    // c3 is beneath c1 and c1 beneath c0 in the scheme, and c0 to o0 to c3 would close a cycle.
+                    let case = { technology with Stray = [ "c0", "o0"; "o0", "c3" ] }
+                    Expect.equal (outcome case [ "c1" ]) (Ok(U AboveExclusion)) "c1 is still strictly above c3."
+                    Expect.equal (outcome case [ "c3" ]) (Ok D) "c3 is still excluded."
+
+                    match Evaluation.plan (reader (graphOf case)) context condition with
+                    | Ok plan -> Expect.equal (Evaluation.ignoredLinks plan) [ broader "c0" "o0"; broader "o0" "c3" ] "Both links of the route."
+                    | Error refused -> failtestf "The plan was refused: %A" refused
+
+                testCase "a link between two concepts outside the scheme is ignored and not listed"
+                <| fun () ->
+                    let facts = broader "o0" "o1" :: graphOf technology
+
+                    match Evaluation.plan (reader facts) context condition with
+                    | Ok plan -> Expect.isEmpty (Evaluation.ignoredLinks plan) "It touches no member."
+                    | Error refused -> failtestf "The plan was refused: %A" refused
+
+                testCase "a link whose value is a literal is not read, and is listed"
+                <| fun () ->
+                    let link = fact (concept "c2") (skosTerm "broader") (Literal("c1", None, None))
+                    let facts = link :: graphOf technology
+                    Expect.equal (Evaluation.evaluate (reader facts) context condition (candidateFacts [ "c2" ]) |> Result.map outcomeOf) (Ok D) "c2 is still not beneath c1."
+
+                    match Evaluation.plan (reader facts) context condition with
+                    | Ok plan -> Expect.equal (Evaluation.ignoredLinks plan) [ link ] "The literal is no member."
+                    | Error refused -> failtestf "The plan was refused: %A" refused
+
+                testCase "a plan that reads no scheme lists no link"
+                <| fun () ->
+                    let exact = { technology with Matching = ByEquality; Stray = [ "c2", "o0" ] }
+                    let unresolved = { technology with Unresolved = true; Stray = [ "c2", "o0" ] }
+
+                    for case in [ exact; unresolved ] do
+                        match Evaluation.plan (reader (graphOf case)) context condition with
+                        | Ok plan -> Expect.isEmpty (Evaluation.ignoredLinks plan) (sprintf "%A" case.Matching)
+                        | Error refused -> failtestf "The plan was refused: %A" refused ]
+
+          testList
               "Refusals"
               [ let plain = graphOf technology
                 let without (property: Term) = plain |> List.filter (fun found -> not (found.Subject = condition && found.Property = property))
@@ -207,16 +275,6 @@ let tests =
                 <| fun () ->
                     let facts = plain |> List.filter (fun found -> found.Property <> vocTerm "boundScheme")
                     Expect.equal (refusal facts) (Some(NoScheme contract)) ""
-
-                testCase "a member's link to a concept outside the scheme"
-                <| fun () ->
-                    let link = fact (concept "c2") (skosTerm "broader") (concept "o0")
-                    Expect.equal (refusal (link :: plain)) (Some(LinkLeavesScheme(scheme, link))) ""
-
-                testCase "a link whose value is a literal is not read, and leaves nothing"
-                <| fun () ->
-                    let facts = fact (concept "c2") (skosTerm "broader") (Literal("c1", None, None)) :: plain
-                    Expect.equal (Evaluation.evaluate (reader facts) context condition (candidateFacts [ "c2" ]) |> Result.map outcomeOf) (Ok D) "c2 is still not beneath c1."
 
                 testCase "a cycle of one link"
                 <| fun () ->

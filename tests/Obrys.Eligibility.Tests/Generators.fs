@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Generators of schemes, conditions and candidates, with a shrinker of our own (OB-KDR-005, decision 3). A scheme is a tree, a diamond, flat, or a tree with additions beneath its concepts. Every link points from a later concept to an earlier one, so no generated scheme has a cycle.
+/// Generators of schemes, conditions and candidates, with a shrinker of our own (OB-KDR-005, decision 3). A scheme is a tree, a diamond, flat, or a tree with additions beneath its concepts. Every link between members points from a later concept to an earlier one, so no generated scheme has a cycle among its members. Stray links with an end outside the scheme may close one through an outsider, which the plan ignores.
 module Obrys.Eligibility.Tests.Generators
 
 open Expecto
@@ -62,6 +62,30 @@ let private subset (names: string list) (most: int) : Gen<string list> =
         return List.distinct picked
     }
 
+/// Links of the walked relation with an end outside the scheme: some at random, and some in pairs that lead from one member through a concept outside the scheme to another, which must not connect the two members and may close a cycle through the outsider.
+let private stray (members: string list) (outsiders: string list) : Gen<(string * string) list> =
+    if List.isEmpty outsiders then
+        Gen.constant []
+    else
+        let named = members @ outsiders
+        let touchesOutside (lower: string, upper: string) = List.contains lower outsiders || List.contains upper outsiders
+
+        let single = Gen.zip (Gen.elements named) (Gen.elements named) |> Gen.map (fun link -> [ link ] |> List.filter touchesOutside)
+
+        let through =
+            gen {
+                let! lower = Gen.elements members
+                let! outsider = Gen.elements outsiders
+                let! upper = Gen.elements members
+                return [ lower, outsider; outsider, upper ]
+            }
+
+        gen {
+            let! count = Gen.choose (0, 3)
+            let! parts = Gen.listOfLength count (Gen.frequency [ 1, single; 1, through ])
+            return parts |> List.concat |> List.distinct
+        }
+
 /// A case, with the shape its scheme was generated as.
 let caseGen: Gen<Shape * Case> =
     gen {
@@ -70,6 +94,7 @@ let caseGen: Gen<Shape * Case> =
         let outsiders = List.init outsiderCount (sprintf "o%d")
         let named = members @ outsiders
         let! noise = links members Diamond
+        let! strayLinks = stray members outsiders
         let! matching = Gen.frequency [ 2, Gen.constant ByEquality; 1, Gen.constant ByMembership; 4, Gen.constant ByHierarchy ]
         let! walked = Gen.elements [ Broader; KindOf ]
         let! required = subset named 2
@@ -85,6 +110,7 @@ let caseGen: Gen<Shape * Case> =
             { Members = members
               Outsiders = outsiders
               Links = schemeLinks
+              Stray = strayLinks
               Noise = noise |> List.filter (fun link -> not (List.contains link schemeLinks))
               Matching = matching
               Walked = walked
@@ -114,12 +140,13 @@ let private removeConcept (case: Case) (name: string) : Case option =
                 Members = keep case.Members
                 Outsiders = keep case.Outsiders
                 Links = keepLinks case.Links
+                Stray = keepLinks case.Stray
                 Noise = keepLinks case.Noise
                 Required = required
                 Excluded = excluded
                 Candidates = keep case.Candidates }
 
-/// The shrinker removes candidates first, then concepts, then links, so a failure is reported as a short case.
+/// The shrinker removes candidates first, then concepts, then links, stray links and noise, so a failure is reported as a short case.
 let shrinkCase (case: Case) : Case seq =
     seq {
         for index in 0 .. case.Candidates.Length - 1 do
@@ -132,6 +159,9 @@ let shrinkCase (case: Case) : Case seq =
 
         for index in 0 .. case.Links.Length - 1 do
             yield { case with Links = without index case.Links }
+
+        for index in 0 .. case.Stray.Length - 1 do
+            yield { case with Stray = without index case.Stray }
 
         for index in 0 .. case.Noise.Length - 1 do
             yield { case with Noise = without index case.Noise }

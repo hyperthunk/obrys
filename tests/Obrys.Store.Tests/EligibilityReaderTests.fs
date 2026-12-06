@@ -213,6 +213,18 @@ let tests =
                 testCase "a scheme with no link"
                 <| fun () -> expectKind "cloud-hosted" "hostedAs" [ "asset-none", "Permitted"; "asset-hybrid", "Undetermined NoHierarchy" ]
 
+                testCase "links with one end outside a scheme are ignored, and the plan lists those that touch its members"
+                <| fun () ->
+                    let broader (lower: string) (upper: string) =
+                        { Subject = technology lower; Property = Obrys.Eligibility.Iri "http://www.w3.org/2004/02/skos/core#broader"; Value = technology upper }
+
+                    let listed (condition: string) =
+                        Evaluation.plan fixtures.Value march (ex condition) |> Result.map Evaluation.ignoredLinks
+
+                    Expect.equal (listed "relational") (Ok [ broader "hybrid" "database"; broader "mainframe-file" "database"; broader "message-queue" "cloud" ]) "The technology types."
+                    Expect.equal (listed "cloud-hosted") (Ok [ broader "hybrid" "database"; broader "message-queue" "cloud" ]) "The hosting models."
+                    Expect.equal (listed "open-relational-exactly") (Ok []) "Exact match with a required concept reads no scheme."
+
                 testCase "a decision names the facts it read, from several graphs"
                 <| fun () ->
                     match decideAsset fixtures.Value march "relational" "runsOn" "asset-in-house" with

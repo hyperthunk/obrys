@@ -77,6 +77,12 @@ let tests =
               let names = assembly.GetExportedTypes() |> Array.filter (fun t -> not t.IsNested) |> Array.map (fun t -> t.Name) |> Array.sort |> List.ofArray
               Expect.equal names [ "Decision"; "Evaluation"; "Fact"; "IGraphReader"; "Plan"; "Reason"; "Refusal"; "ResolutionContext"; "Term" ] "The public surface changed."
 
+          testCase "the entry's public functions are plan, decide, evaluate and ignoredLinks"
+          <| fun () ->
+              let entry = assembly.GetExportedTypes() |> Array.find (fun t -> t.Name = "Evaluation")
+              let functions = entry.GetMethods(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly) |> Array.map (fun m -> m.Name) |> Array.sort |> List.ofArray
+              Expect.equal functions [ "decide"; "evaluate"; "ignoredLinks"; "plan" ] "The entry's surface changed."
+
           testCase "a plan shows nothing of how it decides"
           <| fun () ->
               let plan = typeof<Plan>

@@ -42,6 +42,7 @@ let tests =
               |> Prop.classify true (sprintf "%A" shape)
               |> Prop.classify (case.Matching = ByHierarchy) "hierarchical"
               |> Prop.classify (List.isEmpty case.Required) "exclusions only"
+              |> Prop.classify (not (List.isEmpty case.Stray)) "stray links"
               |> Prop.classify case.Negated "negated"
               |> Prop.classify case.Unresolved "unresolved")
 
@@ -66,6 +67,15 @@ let tests =
                   | Ok decision -> candidateFacts values |> List.forall (fun offered -> List.contains offered decision.Evidence)
                   | Error _ -> false))
 
+          testPropertyWithConfig propertyConfig "the plan lists every link of its relation with one end in the scheme and the other outside it, and nothing else"
+          <| Prop.forAll caseArb (fun case ->
+              let listed =
+                  match Evaluation.plan (reader (graphOf case)) context condition with
+                  | Ok plan -> Evaluation.ignoredLinks plan = ignored case |> Prop.label (sprintf "%A" (Evaluation.ignoredLinks plan))
+                  | Error refused -> false |> Prop.label (sprintf "%A" refused)
+
+              listed |> Prop.classify (not (List.isEmpty (ignored case))) "links listed")
+
           // An example that documents L10 over a diamond, whose candidate reaches the required concept by one route and the excluded concept by the other.
           testCase "a diamond's candidate under both the required and the excluded concept is Denied"
           <| fun () ->
@@ -73,6 +83,7 @@ let tests =
                   { Members = [ "c0"; "c1"; "c2"; "c3" ]
                     Outsiders = []
                     Links = [ "c1", "c0"; "c2", "c0"; "c3", "c1"; "c3", "c2" ]
+                    Stray = []
                     Noise = []
                     Matching = ByHierarchy
                     Walked = Broader

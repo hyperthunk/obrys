@@ -12,15 +12,17 @@ type internal Strategy =
     | Membership
     | Hierarchical
 
-/// The scheme a contract resolved to, as the plan read it once. Links are held for members only, sorted, and a member's link to a concept outside the scheme is refused before this is made.
+/// The scheme a contract resolved to, as the plan read it once. Links are held between members only, sorted. A link of the relation with an end outside the members is ignored, as LATTICE's plan module and reference evaluator ignore it, and listed (OB-KDR-007, addendum of 2026-12-06).
 type internal SchemeRead =
     { Scheme: Term
       /// The facts that chose the scheme, the condition's contract and either the binding's scheme or the contract's bound scheme.
       Resolution: Fact list
       Members: Set<Term>
       Links: Map<Term, Term list>
-      /// Whether any member has a link of the relation to another member (L14).
-      HasLinks: bool }
+      /// Whether any member has a link of the relation to another member (L14). An ignored link does not count.
+      HasLinks: bool
+      /// The links of the relation with one end a member and the other outside the members or not an IRI, which no decision reads, sorted.
+      Ignored: Fact list }
 
 type internal SchemeState =
     /// Exact or set membership with a required concept, which decides by equality alone.
@@ -170,44 +172,48 @@ module internal Planning =
                 else
                     Error(UnknownRelation(condition, relation)))
 
-    /// Reads the scheme's members and their links of the relation once, refusing a link that leaves the members and a cycle.
+    /// Reads the scheme's members and their links of the relation once. The walk stays among the members, so a link with an end outside them is ignored and listed, and a cycle among the members is refused. A cycle that passes through a concept outside the scheme is broken by the restriction and is not refused, as in LATTICE's plan module.
     let private readScheme (reader: IGraphReader) (relation: Term) (scheme: Term) (resolution: Fact list) : Result<SchemeRead, Refusal> =
         let members = reader.Subjects(Names.inScheme, scheme) |> Set.ofList
+        let ordered = Set.toList members
 
-        let links =
-            members
-            |> Set.toList
-            |> List.map (fun concept ->
-                concept,
-                all reader concept relation
-                |> List.filter (fun value ->
-                    match value with
-                    | Iri _ -> true
-                    | _ -> false))
+        // A blank node or a literal is never walked, so a link to one is ignored even where the node is a member.
+        let inside (value: Term) =
+            match value with
+            | Iri _ -> members.Contains value
+            | _ -> false
+
+        let outgoing = ordered |> List.map (fun concept -> concept, all reader concept relation)
+        let links = outgoing |> List.map (fun (concept, above) -> concept, above |> List.filter inside)
 
         let leaving =
+            outgoing
+            |> List.collect (fun (concept, above) -> above |> List.filter (inside >> not) |> List.map (fact concept relation))
+
+        let entering =
+            ordered
+            |> List.collect (fun concept ->
+                reader.Subjects(relation, concept)
+                |> List.filter (fun lower -> not (members.Contains lower))
+                |> List.map (fun lower -> fact lower relation concept))
+
+        let held = Map.ofList links
+        let step (concept: Term) = Map.tryFind concept held |> Option.defaultValue []
+
+        let cyclic =
             links
-            |> List.collect (fun (concept, above) -> above |> List.filter (fun value -> not (members.Contains value)) |> List.map (fun value -> fact concept relation value))
+            |> List.tryFind (fun (concept, above) -> above |> List.exists (fun next -> Walk.reach step next |> Map.containsKey concept))
 
-        match leaving with
-        | link :: _ -> Error(LinkLeavesScheme(scheme, link))
-        | [] ->
-            let held = Map.ofList links
-            let step (concept: Term) = Map.tryFind concept held |> Option.defaultValue []
-
-            let cyclic =
-                links
-                |> List.tryFind (fun (concept, above) -> above |> List.exists (fun next -> Walk.reach step next |> Map.containsKey concept))
-
-            match cyclic with
-            | Some(concept, _) -> Error(Cycle(scheme, relation, concept))
-            | None ->
-                Ok
-                    { Scheme = scheme
-                      Resolution = resolution
-                      Members = members
-                      Links = held
-                      HasLinks = links |> List.exists (fun (_, above) -> not (List.isEmpty above)) }
+        match cyclic with
+        | Some(concept, _) -> Error(Cycle(scheme, relation, concept))
+        | None ->
+            Ok
+                { Scheme = scheme
+                  Resolution = resolution
+                  Members = members
+                  Links = held
+                  HasLinks = links |> List.exists (fun (_, above) -> not (List.isEmpty above))
+                  Ignored = leaving @ entering |> List.distinct |> List.sort }
 
     let private strategy (reader: IGraphReader) (condition: Term) : Result<Strategy, Refusal> =
         one reader condition Names.matchStrategy

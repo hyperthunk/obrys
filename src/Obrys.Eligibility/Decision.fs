@@ -72,7 +72,5 @@ type Refusal =
     | NoScheme of contract: Term
     /// Several bindings of the contract apply and none has scopes that are a strict superset of the others'.
     | ConflictingBindings of contract: Term * bindings: Term list
-    /// The scheme's relation holds a cycle through this member (L9).
+    /// The scheme's relation holds a cycle through this member, among the members alone (L9).
     | Cycle of scheme: Term * relation: Term * through: Term
-    /// A member of the scheme has a link of the relation to a concept outside the scheme.
-    | LinkLeavesScheme of scheme: Term * link: Fact

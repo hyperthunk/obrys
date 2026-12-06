@@ -147,13 +147,23 @@ ex:unbound a elg:Condition ;
     elg:requiredConcept tech:shared .
 """
 
+/// Links of skos:broader with one end outside a scheme, in a graph of their own. The plan ignores each and lists it (OB-KDR-007, addendum of 2026-12-06), so no decision above changes. The hosting models' only link is one of them, so that scheme is still read as flat.
+[<Literal>]
+let stray =
+    """
+tech:hybrid skos:broader tech:database .
+tech:mainframe-file skos:broader tech:database .
+tech:message-queue skos:broader tech:cloud .
+"""
+
 /// Each part and the graph it is loaded into. The default graph holds the criteria.
 let parts: (string option * string) list =
     [ Some "https://example.org/obrys/fixture/graph/vocabulary", vocabulary
       Some "https://example.org/obrys/fixture/graph/deployment", deployment
       None, criteria
       Some "https://example.org/obrys/fixture/graph/assets", assets
-      Some "https://example.org/obrys/fixture/graph/bindings", bindings ]
+      Some "https://example.org/obrys/fixture/graph/bindings", bindings
+      Some "https://example.org/obrys/fixture/graph/stray", stray ]
 
 /// A dataset holding every part.
 let load () : Dataset =

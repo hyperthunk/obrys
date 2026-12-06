@@ -61,7 +61,7 @@ type Reason = MissingCandidate | SeveralCandidates | OutsideScheme | AboveExclus
 type Decision = Permitted of evidence: Fact list | Denied of evidence: Fact list | Undetermined of reason: Reason * evidence: Fact list
     // member Evidence, member Match(onPermitted, onDenied, onUndetermined) for C#
 type Refusal = NoMatchStrategy | UnsupportedStrategy | UnsupportedWildcard | NoConcepts | SeveralValues | UnreadableValue
-             | UnknownRelation | NoContract | NoScheme | ConflictingBindings | Cycle | LinkLeavesScheme   // each with what it names
+             | UnknownRelation | NoContract | NoScheme | ConflictingBindings | Cycle   // each with what it names
 type IGraphReader = abstract Objects: subject: Term * property: Term -> Term list
                     abstract Subjects: property: Term * value: Term -> Term list
 type ResolutionContext = { At: DateTimeOffset; Scopes: Set<Term> }
@@ -70,6 +70,7 @@ module Evaluation =
     val plan: IGraphReader -> ResolutionContext -> Term -> Result<Plan, Refusal>
     val decide: Plan -> Fact list -> Decision
     val evaluate: IGraphReader -> ResolutionContext -> Term -> Fact list -> Result<Decision, Refusal>
+    val ignoredLinks: Plan -> Fact list   // added 2026-12-06
 ```
 
 `evaluate` is `plan` then `decide`, and a test holds it. A later question of which decisions a change would move is answered by evaluating with a reader of the graph before the change and one of the graph after. Nothing of that question is built.
@@ -178,13 +179,29 @@ A walk with no visited set was not run, since the cycle check walks a cyclic sch
 - **Fixtures are F# string literals**, so no new kind of directory was needed.
 - **Evidence is deterministic.** The candidates are sorted, the walk takes neighbours in sorted order, and each evidence list is made distinct.
 - **A time must be an `xsd:dateTime` with a zone.** One with no zone is refused as unreadable, since it names no instant.
-- **A link leaving the scheme's members is refused**, by OB-KDR-007, where LATTICE restricts the walk to members.
+- **A link with an end outside the scheme's members is ignored and listed as a warning**, by OB-KDR-007's addendum of 2026-12-06, as LATTICE's plan module and reference evaluator ignore it. Until that day the plan refused the scheme.
 - **A contractless condition with exclusions only is refused**, as LATTICE's plan module refuses it.
 
 ## LATTICE's ambiguities and disagreements
 
-- **A link leaving the scheme.** The plan module (`eligibility_ir.py`, `_ordering`), the reference evaluator and L9 restrict the walk to members. OB-KDR-007 refuses the scheme instead. The compiled query's walk (`sparql_backend.py`) does not check membership on the way, so a path through a non-member may reach a member. The three LATTICE sources may then disagree for one graph.
+- **A link leaving the scheme.** The plan module (`eligibility_ir.py`, `_ordering`), the reference evaluator (`Scheme.over` in `denotation.py`) and L9 restrict the walk to members, and since 2026-12-06 we follow them (OB-KDR-007's addendum). The two agree on which links are read and on L14, which counts links between two members alone. They differ on a cycle, which the plan module refuses among the members and the reference evaluator does not check. The compiled query's walk (`sparql_backend.py`) does not check membership on the way, so a path through a non-member may join two members there. This has been reported to LATTICE, and OB-4b's oracle may differ from the evaluator on such a graph.
 - **A contractless condition with exclusions only.** The reference evaluator gives it the open reading, where every candidate not excluded is admitted. The plan module refuses it.
 - **An unresolved contract with no candidate.** The reference evaluator gives no reason. The compiled query gives NoApplicableBinding, ahead of MissingCandidate. We follow the compiled query.
 - **The cycle check's reach.** The plan module refuses a cycle for every condition that needs the scheme, exact match with exclusions only included, while `elg:HierarchyWellFoundednessShape` discharges L9 for hierarchical conditions only. We follow the plan module.
 - **The sketch's removal law** is not a law of LATTICE (see above). LATTICE states no monotonicity law for removal, and its README could say why not.
+
+## Addendum, 2026-12-06: a link that leaves the scheme
+
+The maintainer decided that the plan follows LATTICE's plan module and reference evaluator (OB-KDR-007's addendum of 2026-12-06). The sections above record the slice as built on 2026-12-05, and this one records what changed.
+
+- **The plan.** `readScheme` in `Plan.fs` holds a member's links to members alone, lists every link of the relation with one end a member and the other outside the members or not an IRI, and refuses a cycle among the members. `HasLinks` counts links between two members. The refusal `LinkLeavesScheme` is removed, since nothing produced it any longer, and seed 7 above has no object.
+- **The surface.** `Evaluation.ignoredLinks: Plan -> Fact list` gives the list, sorted, and is empty where the plan read no scheme. A surface test pins the entry's four functions.
+- **The model and generators.** A case has stray links of the walked relation, some at random with an end outside the scheme and some in pairs from a member through an outsider to a member. The model walks the links whose two ends are members, and states the list the plan must give. The shrinker removes stray links after the scheme's own links.
+- **The examples.** A link out of the scheme and one into it, a route member to outsider to member that does not connect the two members, the flat reading where the only links are ignored ones, a cycle through an outsider that is not refused, a link between two outsiders that is not listed, a literal value that is listed, and no list where the plan reads no scheme. In `Obrys.Store.Tests` the fixtures gain a graph of three stray links, the decisions over the fixtures are unchanged, and a test reads the list through the store's reader. No test of the store covered the refusal before.
+
+| # | Seeded fault | What failed |
+|---|---|---|
+| 16 | the plan stops ignoring, holding every link to an IRI and the links of the outsiders it reaches | 15 of 72 in `Obrys.Eligibility.Tests`, among them four of the new examples, the model agreement, the list property, the removal law and the laws L9, L10, L11, L12, L14 and L16, and 2 of 727 in `Obrys.Store.Tests`, the flat fixture scheme and the list over the fixtures |
+
+The seed was reverted, and the tree held no trace of it before the run below.
+

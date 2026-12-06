@@ -25,7 +25,7 @@ A probe of 2026-12-05 ran the nested decision expression of LATTICE's compiled q
 ## Decision
 
 1. **Eligibility criteria are evaluated at run time from the graph that holds them.** Authoring a criterion, or loading or binding a vocabulary, needs no build, no release and no process outside the application.
-2. **A plan is built in F# from the criteria.** It reads a condition or a profile, resolves the binding of its scheme contract to a scheme for the context and time it is given, refuses a scheme whose walked relation holds a cycle or whose members the walk would leave, and holds the required and excluded concepts, the relation and the strategy. It follows LATTICE's Eligibility and Vocabulary layers and the laws they state, and invents no semantics.
+2. **A plan is built in F# from the criteria.** It reads a condition or a profile, resolves the binding of its scheme contract to a scheme for the context and time it is given, refuses a scheme whose walked relation holds a cycle or whose members the walk would leave, and holds the required and excluded concepts, the relation and the strategy. It follows LATTICE's Eligibility and Vocabulary layers and the laws they state, and invents no semantics. *Since the [addendum of 2026-12-06](#addendum-2026-12-06-a-link-that-leaves-the-scheme) a link that leaves the members is ignored and reported as a warning, and only a cycle among the members is refused.*
 3. **An evaluator in F# decides from a plan and the facts**, reading the graph through the store and walking a hierarchy in its own code. It gives Permitted, Denied or Undetermined with the evidence it read, and for Undetermined the reason, in the terms LATTICE names. Whether a plan is interpreted on each use or turned once into a function and kept is a matter of speed, decided by measurement, and changes no result.
 4. **The plan and the evaluator sit behind one interface**, stated in types of our own, so that components LATTICE generates can take their place. Nothing outside them knows how a decision was reached.
 5. **One code path.** A page that tries a criterion against a vocabulary and an asset calls the function a real evaluation calls.
@@ -57,3 +57,13 @@ A probe of 2026-12-05 ran the nested decision expression of LATTICE's compiled q
 
 - **The first plan covers** the concept conditions with exact, set and hierarchical matching and a question's single candidate. Evidence bindings come next.
 - **The interface of decision 4 lives in a project of its own**, which a component LATTICE generates replaces whole.
+
+## Addendum, 2026-12-06: a link that leaves the scheme
+
+Accepted by the maintainer, 2026-12-06. It narrows decision 2.
+
+- **A scheme whose walked relation holds a cycle among its members is refused.**
+- **A link of the walked relation with an end outside the scheme's members is ignored.** The walk stays among the members, a link whose subject or object is not a member is not read, and evaluation carries on. This is what LATTICE's plan module and reference evaluator do, so a decision does not change when a component LATTICE generates replaces ours (decision 4). Whether the scheme has any link of the relation (L14) counts links between two members alone. A cycle that passes through a concept outside the scheme is broken by the restriction and is not refused, as in the plan module. The reference evaluator ignores the same links and refuses no cycle.
+- **An ignored link is reported as a warning.** The plan lists each link of the relation with one end a member and the other outside the members or not an IRI, and the entry gives the list as facts, so the application can show it. A link between two concepts outside the scheme touches no member and is not listed.
+
+LATTICE's compiled query does not check membership on the way along a path, so there a route through a concept outside the scheme can join two members. This has been reported to LATTICE. The oracle of OB-4b may therefore differ from the evaluator on such a graph, and a difference there is read against this addendum before either is called wrong.

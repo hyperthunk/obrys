@@ -23,6 +23,8 @@ type Case =
       Outsiders: string list
       /// Links of the walked relation, narrower then broader, each between two members.
       Links: (string * string) list
+      /// Links of the walked relation with at least one end outside the scheme, which the plan ignores and lists (OB-KDR-007, addendum of 2026-12-06). One may close a route from a member through a concept outside the scheme back to a member.
+      Stray: (string * string) list
       /// Links of the other relation, which the walk must not read. Each is between two members and points to an earlier one, so it never makes a cycle.
       Noise: (string * string) list
       Matching: Matching
@@ -115,7 +117,7 @@ let graphOf (case: Case) : Fact list =
           resolution
           case.Members |> List.map (fun name -> fact (concept name) (skosTerm "inScheme") scheme)
           case.Outsiders |> List.map (fun name -> fact (concept name) (Iri "http://www.w3.org/1999/02/22-rdf-syntax-ns#type") (skosTerm "Concept"))
-          case.Links |> List.map (fun (lower, upper) -> fact (concept lower) (relationOf case) (concept upper))
+          case.Links @ case.Stray |> List.map (fun (lower, upper) -> fact (concept lower) (relationOf case) (concept upper))
           case.Noise |> List.map (fun (lower, upper) -> fact (concept lower) (otherRelation case) (concept upper)) ]
 
 /// A reader of our own over a list of facts. It answers in the order the facts are given, so a permutation of them reaches the plan.
@@ -146,10 +148,17 @@ let outcomeOf (decision: Decision) : Outcome =
     | Denied _ -> D
     | Undetermined(reason, _) -> U reason
 
-/// A concept and every concept above it by the case's links, as the least fixed point of a set.
+/// The links of the walked relation whose two ends are members, the only ones a decision reads (L9, restricted to the scheme).
+let within (case: Case) : (string * string) list =
+    let members = Set.ofList case.Members
+    case.Links @ case.Stray |> List.filter (fun (lower, upper) -> members.Contains lower && members.Contains upper)
+
+/// A concept and every concept above it by the links within the scheme, as the least fixed point of a set.
 let up (case: Case) (start: string) : Set<string> =
+    let inner = within case
+
     let rec grow (found: Set<string>) =
-        let next = Set.union found (case.Links |> List.filter (fun (lower, _) -> found.Contains lower) |> List.map snd |> Set.ofList)
+        let next = Set.union found (inner |> List.filter (fun (lower, _) -> found.Contains lower) |> List.map snd |> Set.ofList)
         if next = found then found else grow next
 
     grow (Set.singleton start)
@@ -176,7 +185,7 @@ let decide (case: Case) (values: string list) : Outcome =
 
                 if needsScheme case && not (members.Contains candidate) then U OutsideScheme
                 elif List.exists atOrBelow case.Excluded then D
-                elif hierarchical && List.isEmpty case.Links then (if List.contains candidate case.Required then P else U NoHierarchy)
+                elif hierarchical && List.isEmpty (within case) then (if List.contains candidate case.Required then P else U NoHierarchy)
                 elif not (List.isEmpty case.Required || List.exists atOrBelow case.Required) then D
                 elif hierarchical && List.exists strictlyAbove case.Excluded then U AboveExclusion
                 else P
@@ -186,6 +195,20 @@ let decide (case: Case) (values: string list) : Outcome =
     | true, P -> D
     | true, D -> P
     | _ -> plain
+
+/// The links the plan ignores and lists: each stray link of the relation the plan reads with at least one end in the scheme, where the plan reads the scheme. A link between two concepts outside it is ignored and not listed. Sorted, as the plan gives them.
+let ignored (case: Case) : Fact list =
+    let members = Set.ofList case.Members
+    let read = needsScheme case && not case.Unresolved && (case.Matching = ByHierarchy || case.Walked = Broader)
+
+    if read then
+        case.Stray
+        |> List.filter (fun (lower, upper) -> members.Contains lower || members.Contains upper)
+        |> List.map (fun (lower, upper) -> fact (concept lower) (relationOf case) (concept upper))
+        |> List.distinct
+        |> List.sort
+    else
+        []
 
 /// Every concept the case names, each offered alone, and the case's own candidates.
 let questions (case: Case) : string list list =
