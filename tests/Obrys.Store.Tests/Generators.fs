@@ -8,8 +8,30 @@ open FsCheck
 open FsCheck.FSharp
 open Obrys.Domain
 
-/// Shared settings. The ordinary run keeps the case count modest, and a scheduled run may raise it (OB-KDR-005).
-let propertyConfig = { FsCheckConfig.defaultConfig with maxTest = 200 }
+/// A scheduled run multiplies every property's case count by the whole number in OBRYS_PROPERTY_SCALE, 1 when it is unset (OB-KDR-005).
+let scale: int =
+    match Environment.GetEnvironmentVariable "OBRYS_PROPERTY_SCALE" |> Option.ofObj |> Option.map Int32.TryParse with
+    | Some(true, value) when value >= 1 -> value
+    | _ -> 1
+
+/// Shared settings. The ordinary run keeps the case count modest, and a scheduled run raises it (OB-KDR-005).
+let propertyConfig = { FsCheckConfig.defaultConfig with maxTest = 200 * scale }
+
+/// The size the large tier of datasets runs at, where a dataset has 1,000 to 4,000 triples.
+let largeSize = 100
+
+/// The ordinary tier of datasets and command sequences, with many cases and the size growing to 40, so a dataset has up to 400 triples.
+let datasetConfig = { FsCheckConfig.defaultConfig with maxTest = 100 * scale; startSize = 1; endSize = 40 }
+
+/// The large tier, a few cases at the large size.
+let largeDatasetConfig = { FsCheckConfig.defaultConfig with maxTest = 4 * scale; startSize = largeSize; endSize = largeSize }
+
+/// A property run in both tiers, as two tests of one list.
+let testTiers (name: string) (arbitrary: Arbitrary<'a>) (property: 'a -> 'p) : Test =
+    testList
+        name
+        [ testPropertyWithConfig datasetConfig "ordinary sizes" (Prop.forAll arbitrary property)
+          testPropertyWithConfig largeDatasetConfig "large datasets" (Prop.forAll arbitrary property) ]
 
 let private text (chars: char list) : string = String(Array.ofList chars)
 
@@ -59,7 +81,7 @@ let encodeInput: Gen<string> =
 let encodeInputArb: Arbitrary<string> = Arb.fromGen encodeInput
 
 /// A configuration for the properties that run a query. Each builds a dataset, so the count is smaller.
-let enginePropertyConfig = { FsCheckConfig.defaultConfig with maxTest = 60 }
+let enginePropertyConfig = { FsCheckConfig.defaultConfig with maxTest = 60 * scale }
 
 let private upperOrLower (word: string) : Gen<string> =
     Gen.listOfLength word.Length (Gen.elements [ true; false ])
