@@ -92,3 +92,5 @@ Answered by the maintainer, 2026-12-06.
 ## Not in this sketch
 
 Sign-in and authorisation, encryption at rest, backup schedules and retention. Each joins the threat model when its decision is made.
+
+The open questions were answered on 2026-12-06 and are recorded in [OB-KDR-008](../../architecture/decisions/OB-KDR-008-storage-log-of-changes.md).

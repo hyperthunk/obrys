@@ -64,3 +64,5 @@
 ## Not yet modelled
 
 Deployment, since none is decided: the host, transport security, secrets, backup and the store's persistence. Each enters when its decision is made.
+
+Personal data stays out of the graph until erasure is designed, since a log of changes keeps every removed quad ([OB-KDR-008](decisions/OB-KDR-008-storage-log-of-changes.md), Proposed).
