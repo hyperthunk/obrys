@@ -2,6 +2,7 @@
 namespace Obrys.Eligibility
 
 open System
+open System.Collections.Generic
 open System.Globalization
 open System.Text.RegularExpressions
 open Obrys.Eligibility.ResultExpression
@@ -174,6 +175,67 @@ module internal Planning =
                 else
                     Error(UnknownRelation(condition, relation)))
 
+    /// The first member, in the order of the list given, that lies on a cycle of the links among the members, by one pass of Tarjan's strongly connected components. A member is on a cycle when its component holds more than one member or it links to itself. The pass is iterative, so a chain of any length does not overflow the stack, and costs the members plus the links. Each member's links are given in the same order as the members, and name members alone.
+    let private firstOnCycle (links: (Term * Term list) list) : Term option =
+        // A hot path over schemes of real size, so the arrays, the stacks and the counter are mutable and local, and only the member found is returned.
+        let nodes = links |> List.map fst |> Array.ofList
+        let count = nodes.Length
+        let position = Dictionary<Term, int>(count)
+        nodes |> Array.iteri (fun at node -> position[node] <- at)
+        let next = links |> List.map (fun (_, above) -> above |> List.map (fun upper -> position[upper]) |> Array.ofList) |> Array.ofList
+        let index = Array.create count -1
+        let low = Array.zeroCreate<int> count
+        let onStack = Array.zeroCreate<bool> count
+        let cyclic = Array.zeroCreate<bool> count
+        let open' = Stack<int>()
+        let calls = Stack<struct (int * int)>()
+        let mutable counter = 0
+
+        let visit (node: int) =
+            index[node] <- counter
+            low[node] <- counter
+            counter <- counter + 1
+            open'.Push node
+            onStack[node] <- true
+            calls.Push(struct (node, 0))
+
+        for root in 0 .. count - 1 do
+            if index[root] < 0 then
+                visit root
+
+                while calls.Count > 0 do
+                    let struct (node, edge) = calls.Pop()
+
+                    if edge < next[node].Length then
+                        calls.Push(struct (node, edge + 1))
+                        let upper = next[node][edge]
+
+                        if upper = node then
+                            cyclic[node] <- true
+
+                        if index[upper] < 0 then visit upper
+                        elif onStack[upper] then low[node] <- min low[node] index[upper]
+                    else
+                        if calls.Count > 0 then
+                            let struct (caller, _) = calls.Peek()
+                            low[caller] <- min low[caller] low[node]
+
+                        if low[node] = index[node] then
+                            let mutable found = []
+                            let mutable more = true
+
+                            while more do
+                                let taken = open'.Pop()
+                                onStack[taken] <- false
+                                found <- taken :: found
+                                more <- taken <> node
+
+                            if List.length found > 1 then
+                                for taken in found do
+                                    cyclic[taken] <- true
+
+        Array.tryFindIndex id cyclic |> Option.map (fun at -> nodes[at])
+
     /// Reads the scheme's members and their links of the relation once. The walk stays among the members, so a link with an end outside them is ignored and listed. A cycle among the members is refused where the condition walks the relation (L9), and otherwise held for a warning, since a match by equality never follows a link (OB-KDR-007, addenda of 2026-12-06). A cycle that passes through a concept outside the scheme is broken by the restriction and is no cycle of the scheme, as in LATTICE's plan module.
     let private readScheme (reader: IGraphReader) (walks: bool) (relation: Term) (scheme: Term) (resolution: Fact list) : Result<SchemeRead, Refusal> =
         let members = reader.Subjects(Names.inScheme, scheme) |> Set.ofList
@@ -200,14 +262,11 @@ module internal Planning =
                 |> List.map (fun lower -> fact lower relation concept))
 
         let held = Map.ofList links
-        let step (concept: Term) = Map.tryFind concept held |> Option.defaultValue []
 
-        let cyclic =
-            links
-            |> List.tryFind (fun (concept, above) -> above |> List.exists (fun next -> Walk.reach step next |> Map.containsKey concept))
+        let cyclic = firstOnCycle links
 
         match cyclic with
-        | Some(concept, _) when walks -> Error(Cycle(scheme, relation, concept))
+        | Some concept when walks -> Error(Cycle(scheme, relation, concept))
         | _ ->
             Ok
                 { Scheme = scheme
@@ -216,7 +275,7 @@ module internal Planning =
                   Links = held
                   HasLinks = links |> List.exists (fun (_, above) -> not (List.isEmpty above))
                   Ignored = leaving @ entering |> List.distinct |> List.sort
-                  Cycle = cyclic |> Option.map fst }
+                  Cycle = cyclic }
 
     let private strategy (reader: IGraphReader) (condition: Term) : Result<Strategy, Refusal> =
         one reader condition Names.matchStrategy
