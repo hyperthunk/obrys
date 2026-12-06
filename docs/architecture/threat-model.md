@@ -2,7 +2,7 @@
 
 # Threat model
 
-**Status:** a first proposal, 2026-12-05, for the maintainer's review. It describes the application the foundations plan builds, up to OB-5, and names what later slices are expected to add.
+**Status:** a first proposal, 2026-12-05, for the maintainer's review. Revised 2026-12-06, T5 for the evaluator of OB-4a. It describes the application the foundations plan builds, up to OB-5, and names what later slices are expected to add.
 
 `AGENTS.md` asks for one document, revised when a slice adds a way in, a store or a kind of principal. A slice that adds one says so in its Validation Pack and changes this document in the same commit.
 
@@ -44,7 +44,7 @@
 | T2 | **Injection into a page.** Stored text is rendered as markup | Razor encodes by default, and OB-2's page tests show it | a test for each new kind of field. No content security policy yet |
 | T3 | **A hostile RDF or SPARQL document.** A parser is driven to exhaust memory or time, or to fetch a remote resource | Obrys parses only its own committed files. The store's one entry point refuses a `SERVICE` and a `LOAD`, each shown by a test | due before the first import. Limits on size and time, and no remote fetch by a parser, which a `FROM` or `USING` of a remote IRI has not been shown not to attempt |
 | T4 | **A costly query.** A request causes an evaluation that holds the process | no request chooses a query | a time and result bound on every evaluation, due with OB-5 |
-| T5 | **A wrong decision from an engine defect** | LATTICE's conformance cases, and for `ENCODE_FOR_URI` the function of our own, the replacement and the check of OB-KDR-006, which the 262 cases of the spike test, and the check's refusal of the path forms the property path spike showed wrong | OB-Q4, the engine's other departures |
+| T5 | **A wrong decision**, from an engine defect or from the evaluator | LATTICE's conformance cases, and for `ENCODE_FOR_URI` the function of our own, the replacement and the check of OB-KDR-006, which the 262 cases of the spike test, and the check's refusal of the path forms the property path spike showed wrong. Since OB-4a the evaluator in `Obrys.Eligibility` makes every decision (OB-KDR-007), so it is a source of this threat. Its defence today is a model written independently of it, the laws as properties, and the seeded faults that the [OB-4a Validation Pack](../developer/validation/OB-4a.md) records | OB-Q4, the engine's other departures. The model and the evaluator were written from one reading of LATTICE's decision table and could share a misreading, so agreement with LATTICE's compiled query and its conformance cases arrives with OB-4b |
 | T6 | **A forged or altered standard** | git history and review | no authorisation in the application. Due with the first write path |
 | T7 | **A compromised dependency** | a decision record for each package, lock files, the audit failing the restore, Dependabot updates | Dependabot alerts are off in the repository's settings. A component list for each release, BL-05 |
 | T8 | **A compromised workflow** | least permission, actions pinned by commit, no secret in the workflow | none known |
