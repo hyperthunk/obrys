@@ -72,16 +72,16 @@ let tests =
               Expect.isEmpty others (sprintf "Obrys.Eligibility references %A." others)
               Expect.contains referenced "FSharp.Core" "The check read no reference to FSharp.Core, so it read nothing."
 
-          testCase "the public types are the decision, its terms, the reader, the plan and the one entry"
+          testCase "the public types are the decision, its terms, the reader, the plan, its warnings and the one entry"
           <| fun () ->
               let names = assembly.GetExportedTypes() |> Array.filter (fun t -> not t.IsNested) |> Array.map (fun t -> t.Name) |> Array.sort |> List.ofArray
-              Expect.equal names [ "Decision"; "Evaluation"; "Fact"; "IGraphReader"; "Plan"; "Reason"; "Refusal"; "ResolutionContext"; "Term" ] "The public surface changed."
+              Expect.equal names [ "Decision"; "Evaluation"; "Fact"; "IGraphReader"; "Plan"; "Reason"; "Refusal"; "ResolutionContext"; "Term"; "Warning" ] "The public surface changed."
 
-          testCase "the entry's public functions are plan, decide, evaluate and ignoredLinks"
+          testCase "the entry's public functions are plan, decide, evaluate and warnings"
           <| fun () ->
               let entry = assembly.GetExportedTypes() |> Array.find (fun t -> t.Name = "Evaluation")
               let functions = entry.GetMethods(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly) |> Array.map (fun m -> m.Name) |> Array.sort |> List.ofArray
-              Expect.equal functions [ "decide"; "evaluate"; "ignoredLinks"; "plan" ] "The entry's surface changed."
+              Expect.equal functions [ "decide"; "evaluate"; "plan"; "warnings" ] "The entry's surface changed."
 
           testCase "a plan shows nothing of how it decides"
           <| fun () ->

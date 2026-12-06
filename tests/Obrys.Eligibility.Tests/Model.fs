@@ -21,7 +21,7 @@ type Case =
     { Members: string list
       /// Concepts that are not in the scheme.
       Outsiders: string list
-      /// Links of the walked relation, narrower then broader, each between two members.
+      /// Links of the walked relation, narrower then broader, each between two members. They may close a cycle among the members.
       Links: (string * string) list
       /// Links of the walked relation with at least one end outside the scheme, which the plan ignores and lists (OB-KDR-007, addendum of 2026-12-06). One may close a route from a member through a concept outside the scheme back to a member.
       Stray: (string * string) list
@@ -196,17 +196,52 @@ let decide (case: Case) (values: string list) : Outcome =
     | true, D -> P
     | _ -> plain
 
-/// The links the plan ignores and lists: each stray link of the relation the plan reads with at least one end in the scheme, where the plan reads the scheme. A link between two concepts outside it is ignored and not listed. Sorted, as the plan gives them.
-let ignored (case: Case) : Fact list =
-    let members = Set.ofList case.Members
-    let read = needsScheme case && not case.Unresolved && (case.Matching = ByHierarchy || case.Walked = Broader)
+/// Whether the plan reads the scheme, and so the links among its members, which it does where the condition needs it, its contract resolves, and the relation it reads is the case's. A condition that does not walk reads skos:broader, whatever relation it names.
+let readsScheme (case: Case) : bool =
+    needsScheme case && not case.Unresolved && (case.Matching = ByHierarchy || case.Walked = Broader)
 
-    if read then
-        case.Stray
-        |> List.filter (fun (lower, upper) -> members.Contains lower || members.Contains upper)
-        |> List.map (fun (lower, upper) -> fact (concept lower) (relationOf case) (concept upper))
-        |> List.distinct
+/// The first member, in the order of their IRIs, that lies on a cycle of the links within the scheme, where the plan reads the scheme. A cycle that passes through a concept outside the scheme is not one.
+let cycleThrough (case: Case) : string option =
+    if readsScheme case then
+        within case
+        |> List.filter (fun (lower, upper) -> (up case upper).Contains lower)
+        |> List.map fst
         |> List.sort
+        |> List.tryHead
+    else
+        None
+
+/// The refusal the plan gives for a case, a cycle among the members under hierarchical match (L9), and none otherwise.
+let refusal (case: Case) : Refusal option =
+    match case.Matching, cycleThrough case with
+    | ByHierarchy, Some through -> Some(Cycle(scheme, relationOf case, concept through))
+    | _ -> None
+
+/// The model's answer for the values a question offers, the refusal where the plan refuses.
+let answer (case: Case) (values: string list) : Result<Outcome, Refusal> =
+    match refusal case with
+    | Some refused -> Error refused
+    | None -> Ok(decide case values)
+
+/// The warnings the plan gives where it builds: the cycle among the members, under a condition that does not walk, then each stray link of the relation the plan reads with at least one end in the scheme, sorted. A link between two concepts outside it is ignored and not listed.
+let warnings (case: Case) : Warning list =
+    let members = Set.ofList case.Members
+
+    if readsScheme case then
+        let cycle =
+            cycleThrough case
+            |> Option.map (fun through -> CycleAmongMembers(scheme, relationOf case, concept through))
+            |> Option.toList
+
+        let links =
+            case.Stray
+            |> List.filter (fun (lower, upper) -> members.Contains lower || members.Contains upper)
+            |> List.map (fun (lower, upper) -> fact (concept lower) (relationOf case) (concept upper))
+            |> List.distinct
+            |> List.sort
+            |> List.map IgnoredLink
+
+        cycle @ links
     else
         []
 

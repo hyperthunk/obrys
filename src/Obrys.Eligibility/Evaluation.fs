@@ -12,10 +12,12 @@ let plan (reader: IGraphReader) (context: ResolutionContext) (condition: Term) :
 /// Decides the candidates one question offers, each the value of a fact, against a plan. None and several are Undetermined, each with its reason.
 let decide (plan: Plan) (candidates: Fact list) : Decision = Evaluator.decide plan candidates
 
-/// The links of the walked relation that the plan ignored, each with one end a member of the resolved scheme and the other outside its members or not an IRI, sorted. A decision never reads them. They are warnings for the application to show, and empty where the plan read no scheme (OB-KDR-007, addendum of 2026-12-06).
-let ignoredLinks (plan: Plan) : Fact list =
+/// What the plan found that no decision reads, for the application to show: a cycle among the scheme's members under a condition that does not walk it, first, then each link of the walked relation the plan ignored, sorted. Empty where the plan read no scheme (OB-KDR-007, addenda of 2026-12-06).
+let warnings (plan: Plan) : Warning list =
     match plan.Scheme with
-    | Read scheme -> scheme.Ignored
+    | Read scheme ->
+        let cycle = scheme.Cycle |> Option.map (fun through -> CycleAmongMembers(scheme.Scheme, plan.Relation, through)) |> Option.toList
+        cycle @ (scheme.Ignored |> List.map IgnoredLink)
     | NotNeeded
     | Unresolved _ -> []
 

@@ -27,7 +27,9 @@ let private decided (result: Result<Decision, Refusal>) : Decision =
 let private beneath (case: Case) (concept: string) : Case =
     { case with Members = case.Members @ [ "added" ]; Links = case.Links @ [ "added", concept ] }
 
-let private filtered (keep: Case -> bool) : Arbitrary<Case> = caseArb |> Arb.filter keep
+/// Cases the plan builds, which keep the property given. A hierarchical case with a cycle among the members is refused, and the cycle law holds it.
+let private filtered (keep: Case -> bool) : Arbitrary<Case> =
+    caseArb |> Arb.filter (fun case -> Option.isNone (refusal case) && keep case)
 
 let private memberOf (case: Case) (name: string) : bool = List.contains name case.Members
 
@@ -53,12 +55,16 @@ let private resolved (case: Case) : bool = not (needsScheme case && case.Unresol
 let tests =
     testList
         "Laws"
-        [ testPropertyWithConfig propertyConfig "the order of the facts changes no decision, a repeated fact changes none, and a repeat of an evaluation gives the same decision"
+        [ testPropertyWithConfig propertyConfig "the order of the facts changes no decision and no warning, a repeated fact changes none, and a repeat of an evaluation gives the same decision"
           <| Prop.forAll permutedArb (fun (case, permuted, candidates) ->
               let first = evaluateCase case case.Candidates
               let shuffled = Evaluation.evaluate (reader permuted) context condition (candidateFacts candidates)
               let again = evaluateCase case case.Candidates
-              (first = shuffled |> Prop.label "permuted") .&. (first = again |> Prop.label "repeated"))
+              let warned (facts: Fact list) = Evaluation.plan (reader facts) context condition |> Result.map Evaluation.warnings
+
+              (first = shuffled |> Prop.label "permuted")
+              .&. (first = again |> Prop.label "repeated")
+              .&. (warned (graphOf case) = warned permuted |> Prop.label "warnings permuted"))
 
           testPropertyWithConfig propertyConfig "adding a concept beneath a required one changes no decision of a candidate it does not offer, where the scheme already has a link"
           <| Prop.forAll
@@ -120,24 +126,35 @@ let tests =
                           | Ok(Permitted _) -> false
                           | _ -> true)))
 
-          testPropertyWithConfig propertyConfig "a scheme whose walked relation holds a cycle is refused and never evaluated (L9)"
+          testPropertyWithConfig propertyConfig "a scheme whose walked relation holds a cycle among its members is refused under hierarchical match and never evaluated, and under a match by equality each question is decided as without the cycle and the plan warns of it (L9)"
           <| Prop.forAll
               (Arb.fromGen (
                   gen {
-                      let! case = caseGen |> Gen.map snd |> Gen.filter (fun case -> needsScheme case && not case.Unresolved && (case.Matching = ByHierarchy || case.Walked = Broader))
+                      let! case = caseGen |> Gen.map snd |> Gen.filter (fun case -> readsScheme case && Option.isNone (cycleThrough case))
                       let! lower = Gen.elements case.Members
                       let! upper = Gen.elements (Set.toList (up case lower))
-                      return { case with Links = case.Links @ [ upper, lower ] }
+                      return case, { case with Links = case.Links @ [ upper, lower ] }
                   }
               ))
-              (fun case ->
+              (fun (acyclic, cyclic) ->
                   let refusedForCycle (result: Result<'a, Refusal>) =
                       match result with
                       | Error(Cycle _) -> true
                       | _ -> false
 
-                  refusedForCycle (Evaluation.plan (reader (graphOf case)) context condition)
-                  && questions case |> List.forall (fun values -> refusedForCycle (evaluateCase case values)))
+                  let warnedOfCycle (result: Result<Plan, Refusal>) =
+                      match result with
+                      | Ok plan -> Evaluation.warnings plan |> List.exists (function CycleAmongMembers(found, relation, _) -> found = scheme && relation = skosTerm "broader" | _ -> false)
+                      | Error _ -> false
+
+                  let built = Evaluation.plan (reader (graphOf cyclic)) context condition
+
+                  if cyclic.Matching = ByHierarchy then
+                      (refusedForCycle built && questions cyclic |> List.forall (fun values -> refusedForCycle (evaluateCase cyclic values)))
+                      |> Prop.classify true "hierarchical"
+                  else
+                      (warnedOfCycle built && questions cyclic |> List.forall (fun values -> evaluateCase cyclic values = evaluateCase acyclic values))
+                      |> Prop.classify true "by equality")
 
           testPropertyWithConfig propertyConfig "L9, under hierarchical match a Permitted candidate is a member at or below a required member where one is named, a candidate outside the scheme is Undetermined, and with no resolved scheme every candidate is Undetermined"
           <| Prop.forAll (filtered (fun case -> case.Matching = ByHierarchy && not case.Negated)) (fun case ->

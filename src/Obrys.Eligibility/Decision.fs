@@ -72,5 +72,18 @@ type Refusal =
     | NoScheme of contract: Term
     /// Several bindings of the contract apply and none has scopes that are a strict superset of the others'.
     | ConflictingBindings of contract: Term * bindings: Term list
-    /// The scheme's relation holds a cycle through this member, among the members alone (L9).
+    /// Under hierarchical match, the scheme's relation holds a cycle through this member, among the members alone (L9). A condition that matches by equality is evaluated on such a scheme, with the warning CycleAmongMembers.
     | Cycle of scheme: Term * relation: Term * through: Term
+
+/// What a plan found in the graph that no decision reads, for the application to show. A warning never changes a decision.
+type Warning =
+    /// A link of the walked relation with one end a member of the resolved scheme and the other outside its members or not an IRI, which the plan ignored (OB-KDR-007, addendum of 2026-12-06).
+    | IgnoredLink of link: Fact
+    /// The scheme's relation holds a cycle through this member, among the members alone, under a condition that matches by equality and so never walks it. Under hierarchical match the same cycle is the refusal Cycle (L9).
+    | CycleAmongMembers of scheme: Term * relation: Term * through: Term
+
+    /// Reads the warning from C#, one function for each case.
+    member this.Match<'T>(ignoredLink: Func<Fact, 'T>, cycleAmongMembers: Func<Term, Term, Term, 'T>) : 'T =
+        match this with
+        | IgnoredLink link -> ignoredLink.Invoke link
+        | CycleAmongMembers(scheme, relation, through) -> cycleAmongMembers.Invoke(scheme, relation, through)
