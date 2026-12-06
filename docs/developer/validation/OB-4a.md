@@ -454,3 +454,49 @@ The order in which the plan reads a condition is not part of its contract, so a 
 The two new tests are the chain of 100,000 and the pinned shrink. Five runs of the project after the last commit passed 120 of 120, in 24.3 s to 27.9 s.
 
 Not shown: Windows and the workflow, which run after the push. `vyd` still answers nothing of ours here, since this repository's `vyvid.toml` is not trusted on this machine.
+
+## Addendum, 2026-12-06: the chain contraction shown on a long chain
+
+Decided by the maintainer on 2026-12-06. A failure that rests on a long chain was to be generated, and the contraction kept only if it helped there. Linux x64, .NET SDK 10.0.404, by an agent in autonomous mode, each result read in full. Nothing under `src/Obrys.Eligibility` changed.
+
+### The case
+
+`GeneratorTests.chained` takes an ordinary case the plan builds under hierarchical match over our scheme and adds a chain of new members, 50 to 2,000 links long, from the candidate up to a required member. No condition names a member of the chain between them. The fault is test-local and stated in the model's terms, "the walk stops after 40 links", so it stays in the suite with no fault in `src/`. The shrinker was run as `shrinkWhile` runs it, with the contraction and with `shrinkCaseWith false`, which leaves the contraction steps out, from a one-off script over the built test assembly that is not committed.
+
+### Figures
+
+With the failure seen on the case's own candidate alone, at the ordinary tier's largest size, seeds 1 and 2, and at the large tier's size, seed 3:
+
+| Size, seed | Chain | Case | With contraction | Without |
+|---|---|---|---|---|
+| 40, 1 | 50 | 439 concepts | 42 concepts, 13 steps, 0.1 s | 51 concepts, 10 steps, 0.2 s |
+| 40, 1 | 100 | 104 | 42, 6 steps, 0.2 s | 101, 2 steps, 0.1 s |
+| 40, 1 | 300 | 576 | 42, 15 steps, 0.2 s | 301, 9 steps, 1.5 s |
+| 40, 1 | 1,000 | 1,011 | 42, 11 steps, 0.5 s | 1,001, 4 steps, 16.3 s |
+| 40, 1 | 2,000 | 2,343 | 42, 13 steps, 1.1 s | 2,001, 5 steps, 111.5 s |
+| 40, 2 | 50 | 145 | 42, 10 steps, 0.2 s | 51, 7 steps, 0.1 s |
+| 40, 2 | 100 | 311 | 42, 13 steps, 0.2 s | 101, 9 steps, 0.2 s |
+| 40, 2 | 300 | 345 | 42, 8 steps, 0.1 s | 301, 2 steps, 0.6 s |
+| 40, 2 | 1,000 | 1,067 | 42, 11 steps, 0.6 s | 1,001, 4 steps, 17.7 s |
+| 40, 2 | 2,000 | 2,374 | 42, 13 steps, 1.4 s | 2,001, 5 steps, 69.1 s |
+| 100, 3 | 50 | 1,044 | 42, 16 steps, 0.1 s | 51, 13 steps, 0.1 s |
+| 100, 3 | 300 | 813 | 42, 15 steps, 0.3 s | 301, 9 steps, 1.4 s |
+| 100, 3 | 2,000 | 2,757 | 42, 19 steps, 1.5 s | not run |
+
+42 concepts is the least the fault needs, the candidate, 40 members and the required member. Without the contraction the shrinker removes everything but the chain and stops, since removing a member or a link of the chain breaks it.
+
+With the failure seen on every question a property asks (`questions`), on the same cases of seeds 1, 2 and 3, both shrinkers reached 42 concepts in the same number of steps, 9 to 20, in 0.1 s to 0.6 s. There a shorter part of the chain is still asked about, so the shrinker drops the chain's lower end by runs of members and single removals, and the contraction has nothing to add.
+
+### Outcome
+
+The contraction stays. It is what shortens a chain whose two ends the failure needs, as on the case's own candidate, and it costs nothing measurable where the failure does not need both ends. No property in the suite today that can see a fault in the walk asks the case's candidates alone, so in the suite's own runs it is the stable sample that shrinks such a failure, as the addendum above found.
+
+`GeneratorTests` pins it. "the walk stops after 40 links, a chain of 50, 300 or 2,000 links contracted to the 42 concepts that show it" shrinks the three cases of seed 1 to 42 concepts in at most 30 steps, and shrinks the chain of 300 without the contraction to more than 300 concepts. With `shrinkCase` seeded to leave the contraction out, that test failed, the chain of 50 shrunk to 51 concepts in 10 steps, and the other 120 tests passed.
+
+| Test project | Tests | Passed | Before |
+|---|---|---|---|
+| Obrys.Eligibility.Tests | 121 | 121 | 120 |
+
+`dotnet build -c Release` built with 0 warnings and 0 errors. `dotnet test --no-build -c Release` passed 907 tests, 906 before, in 31.9 s. Five runs of the Eligibility project passed 121 of 121, in 22.5 s to 25.4 s. The comment on the store reader's `find` gained one sentence, and `SurfaceTests` in `Obrys.Store.Tests` still passes.
+
+TD-18 records that the large tier's properties stop at 121 to 158 concepts under the seeded fault of 64 concepts. This work does not explain it, since that fault's witnesses are trees with no long chain.

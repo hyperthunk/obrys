@@ -104,6 +104,45 @@ let walkStopsAfter64 (case: Case) : bool =
     && (let stopped = { analysis with Above = stoppedAbove analysis.Within }
         questions case |> List.exists (fun values -> decideWith analysis values <> decideWith stopped values))
 
+/// What lies above a concept by a walk that follows at most 40 links from its start, the seeded fault "the walk stops after 40 links" stated in the model's terms.
+let private within40Links (links: (string * string) list) : string -> Set<string> =
+    let parents = links |> List.groupBy fst |> Map.ofList |> Map.map (fun _ found -> found |> List.map snd)
+
+    fun start ->
+        let rec walk (left: int) (frontier: string list) (reached: Set<string>) =
+            if left = 0 || List.isEmpty frontier then
+                reached
+            else
+                let next = frontier |> List.collect (fun current -> Map.tryFind current parents |> Option.defaultValue []) |> List.filter (reached.Contains >> not) |> List.distinct
+                walk (left - 1) next (Set.union reached (Set.ofList next))
+
+        walk 40 [ start ] (Set.singleton start)
+
+/// Whether the case decides its own candidates otherwise when the walk stops after 40 links. Only the case's candidates are asked, so the failure rests on the chain from the candidate to the concept the condition names, and a shorter part of the chain does not show it.
+let candidateWalkStopsAfter40Links (case: Case) : bool =
+    let analysis = analyse case
+
+    Option.isNone (refusalOf analysis)
+    && decideWith analysis case.Candidates <> decideWith { analysis with Above = within40Links analysis.Within } case.Candidates
+
+/// A case the plan builds under hierarchical match over our scheme, with a chain of new members of this many links from the candidate, the chain's lowest member, up to a required member of the scheme. The condition names no other member of the chain.
+let chained (length: int) : Gen<Case> =
+    gen {
+        let! case = caseWhere { building with Matchings = [ ByHierarchy ]; Resolutions = [ Plain ]; RequiredMember = true }
+        let! top = case.Required |> List.filter (fun name -> List.contains name case.Members) |> Gen.elements
+        let chain = List.init length (sprintf "k%d")
+
+        return
+            { case with
+                Members = case.Members @ chain
+                Links = case.Links @ List.pairwise (chain @ [ top ])
+                Candidates = [ "k0" ] }
+    }
+
+/// The first case of a fixed sample with a chain of this length at the ordinary tier's largest size for which the fault shows.
+let private chainFailing (length: int) : Case option =
+    Gen.sampleWithSeed (Rnd(1UL + uint64 length)) propertyConfig.endSize 30 (chained length) |> Seq.tryFind candidateWalkStopsAfter40Links
+
 /// A large case of the sample at the large tier's size for which the fault shows.
 let private largeFailing (fails: Case -> bool) : Case option =
     Gen.sampleWithSeed (Rnd 2000UL) largeSize 60 caseGen |> Seq.tryFind fails
@@ -174,4 +213,28 @@ let tests =
                         Expect.isGreaterThanOrEqual (List.length found.Members) 500 "The case shrunk is large."
                         Expect.isTrue (walkStopsAfter64 shrunk) "The shrunk case still fails."
                         Expect.isTrue (concepts = 65 || concepts = 66) (sprintf "Shrunk to %d concepts in %d steps, %A." concepts steps shrunk)
-                        Expect.isLessThanOrEqual steps 200 (sprintf "%d steps." steps) ] ]
+                        Expect.isLessThanOrEqual steps 200 (sprintf "%d steps." steps)
+
+                // TD-12. A fault seen on the candidate alone at the end of a long chain, which the shrinker can shorten only by contracting it. Without the contraction the chain of 300 links stays whole, 301 concepts.
+                testCase "the walk stops after 40 links, a chain of 50, 300 or 2,000 links contracted to the 42 concepts that show it"
+                <| fun () ->
+                    for length in [ 50; 300; 2000 ] do
+                        match chainFailing length with
+                        | None -> failtestf "No case of the sample with a chain of %d links shows the fault, so the test shows nothing." length
+                        | Some found ->
+                            let shrunk, steps = shrinkWhile candidateWalkStopsAfter40Links found
+                            let concepts = List.length shrunk.Members + List.length shrunk.Outsiders
+                            Expect.isTrue (candidateWalkStopsAfter40Links shrunk) "The shrunk case still fails."
+                            Expect.equal concepts 42 (sprintf "A chain of %d links shrunk to %d concepts in %d steps, %A." length concepts steps shrunk)
+                            Expect.isLessThanOrEqual steps 30 (sprintf "%d steps." steps)
+
+                    match chainFailing 300 with
+                    | None -> failtest "No case of the sample with a chain of 300 links shows the fault."
+                    | Some found ->
+                        let rec without (current: Case) =
+                            match shrinkCaseWith false current |> Seq.tryFind candidateWalkStopsAfter40Links with
+                            | Some smaller -> without smaller
+                            | None -> current
+
+                        let shrunk = without found
+                        Expect.isGreaterThan (List.length shrunk.Members + List.length shrunk.Outsiders) 300 "Without the contraction the chain keeps its length." ] ]
