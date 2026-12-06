@@ -84,7 +84,7 @@ Each of these is unanswered, and none is resolved by this record.
   - a project for blob storage and its package
   - a project that reads configuration from the cloud's key service
 - **The schema itself**, its tables, how a term is written in a row, how a position and its guard are realised in each dialect, and whether an entry is checked against LATTICE's patch rules, that the removed quads were in the old state and the added ones were not.
-- **Writer beside readers**, after OB-3b.
+- **Writer beside readers**, after OB-3b. OB-3b found the engine's in-memory graph and dataset unsafe with a writer beside readers, and the rule that a write excludes every reader and every other write is proposed, with its options and their cost, in [OB-KDR-006's addendum of 2026-12-06](OB-KDR-006-dotnetrdf.md#addendum-2026-12-06-a-write-excludes-readers-proposed).
 - **Which lookups the store needs beyond the evaluator's.** It decides whether the collection of two pair indexes is enough for a deployment that takes it.
 - **Sign-in**, which supplies the principal of every entry. Until it exists no entry has a real principal.
 - **Encryption at rest**, of the database, the files and the snapshots.

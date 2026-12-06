@@ -137,3 +137,30 @@ The last is what decision 5 takes. It is a change to the text, made only where t
 ## Addendum, 2026-12-05: what the engine is for
 
 Accepted by the maintainer, 2026-12-05, with [OB-KDR-007](OB-KDR-007-eligibility-evaluated-at-run-time.md), which replaces decision 2. The engine holds the graph, answers the store's own reads and runs LATTICE's compiled SPARQL as the oracle in tests. It does not decide eligibility in a deployment. The entry point parses SPARQL 1.1 and not the engine's extended syntax, so `CALL` and `LET` are parse failures, and the function's IRI is the one OB-KDR-002's addendum states.
+
+## Addendum, 2026-12-06: a write excludes readers, Proposed
+
+Proposed, 2026-12-06, from OB-3b and the [writer beside readers spike](../../../spikes/writer-beside-readers/README.md). Not accepted. It narrows the last consequence above for the graph in memory, and leaves persistence to [OB-KDR-008](OB-KDR-008-storage-log-of-changes.md).
+
+**The rule.** On one dataset, a write excludes every reader and every other write, and readers run together. A write is an update through `runUpdate` with its flush, or a merge through `addTriples` or `loadTurtle`. A read is `runQuery`, `quads`, or the eligibility reader's snapshot, which reads through `quads`. A result already given is a value of our own types and is not changed by a later write.
+
+**Why.** The engine's own lock covers its query and update processors and nothing else. A merge, a flush and a read of the graphs take no lock. Its graph-API reads return the live sets of its indexes. Beside a write, the spike's readers raised `InvalidOperationException` and `NullReferenceException`, and saw part of a write, in 20 of 20 runs of every pairing except a SPARQL reader beside a SPARQL writer. Two graph-API writers left the indexes disagreeing with the triples. The library's thread-safe types stopped the exceptions and none of the rest. A lock of our own around every read and write held in every run.
+
+**What is built, as an interim guard pending the maintainer's acceptance.** `Dataset` in `Obrys.Store` holds a `ReaderWriterLockSlim` of its own, which refuses recursion. `runQuery` and `quads` take it to read, and `runUpdate` and the merge take it to write, with the update's flush inside. No package was added and no public signature changed. `ConcurrencyTests` in `tests/Obrys.Store.Tests` holds the rule through the entry points, and its test of two writers beside four readers failed in 5 of 5 runs without the guard.
+
+**The options and their cost**, measured at about 50,000 triples on 4 cores in one run each, so the figures are indications and not limits.
+
+| Option | Safe in the spike | Cost |
+|---|---|---|
+| a. Nothing. A caller keeps a dataset to one thread | no, as soon as two threads call | none until the web layer calls the store from two requests at once, which it will |
+| b. A write excludes readers, a lock of our own in `Dataset` (built, interim) | yes, 20 of 20 in every case | a lock per call, not separated from noise in single-thread medians (a lookup 0.003 ms against 0.008, a walk 1.707 against 1.701). Writes are serial, which OB-KDR-008's decision 4 asks for anyway. Readers wait while a write runs (a batch that removes 150 triples and adds 150 took 0.57 ms by the graph API and 2.1 ms by SPARQL), and a write waits for every reader in progress, for example a copy of every triple (23 ms) or a load at start |
+| c. Readers on an immutable snapshot, swapped at each commit | yes, 20 of 20 | reads take no lock and ran at three times the lookups and twelve to thirteen times the walks of the dataset. Each commit copies the whole graph, 384 ms and 55 MiB at 50,000 triples and 10.5 s and 1,044 MiB at a million, so a commit per write does not scale without a structure that shares what did not change |
+| d. The library's thread-safe types | no. Exceptions gone, torn reads in 20 of 20, lost read-modify-write in 20 of 20, races between a merge and an update in 10 of 20 | slower walks (2.867 ms against 1.707), and a change of every type the store builds |
+| e. Borrow the engine's lock for the paths it does not cover | yes for every pairing in principle, not run | no second lock. The engine's lock refuses recursion, and a processor that fails to enter it releases the caller's hold, so a later change that runs a processor inside a held lock fails at run time and leaves the lock in a wrong state |
+
+**Consequences.**
+
+- A long read holds every writer off, and a writer holds new readers off, since the lock blocks new readers while a writer waits. How long either waits was not measured.
+- The eligibility reader's snapshot is made under the read lock, so it is whole, and its copy still costs what TD-05 says.
+- A reader that walks the engine's own indexes, TD-05's likely remedy, must hold the read lock for the whole walk, since a lookup returns a live set.
+- Option c stays open for a later slice, once the store knows its read and write rates, and with it a structure that copies only what changed.
