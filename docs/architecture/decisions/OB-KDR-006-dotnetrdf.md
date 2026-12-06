@@ -142,7 +142,7 @@ Accepted by the maintainer, 2026-12-05, with [OB-KDR-007](OB-KDR-007-eligibility
 
 Accepted by the maintainer, 2026-12-06, as a constraint for the time being, from OB-3b and the [writer beside readers spike](../../../spikes/writer-beside-readers/README.md). What it costs a deployment on one node is not measured, and BL-07 asks for that benchmark before the rule is treated as settled. It narrows the last consequence above for the graph in memory, and leaves persistence to [OB-KDR-008](OB-KDR-008-storage-log-of-changes.md).
 
-**The rule.** On one dataset, a write excludes every reader and every other write, and readers run together. A write is an update through `runUpdate` with its flush, or a merge through `addTriples` or `loadTurtle`. A read is `runQuery`, `quads`, or the eligibility reader's snapshot, which reads through `quads`. A result already given is a value of our own types and is not changed by a later write.
+**The rule.** On one dataset, a write excludes every reader and every other write, and readers run together. A write is an update through `runUpdate` with its flush, or a merge through `addTriples` or `loadTurtle`. A read is `runQuery`, `quads`, or the use of the eligibility reader, `withReader`, which holds the read lock for the whole of the function it is given, such as the build of a plan. A result already given is a value of our own types and is not changed by a later write.
 
 **Why.** The engine's own lock covers its query and update processors and nothing else. A merge, a flush and a read of the graphs take no lock. Its graph-API reads return the live sets of its indexes. Beside a write, the spike's readers raised `InvalidOperationException` and `NullReferenceException`, and saw part of a write, in 20 of 20 runs of every pairing except a SPARQL reader beside a SPARQL writer. Two graph-API writers left the indexes disagreeing with the triples. The library's thread-safe types stopped the exceptions and none of the rest. A lock of our own around every read and write held in every run.
 
@@ -161,6 +161,5 @@ Accepted by the maintainer, 2026-12-06, as a constraint for the time being, from
 **Consequences.**
 
 - A long read holds every writer off, and a writer holds new readers off, since the lock blocks new readers while a writer waits. How long either waits was not measured.
-- The eligibility reader's snapshot is made under the read lock, so it is whole, and its copy still costs what TD-05 says.
-- A reader that walks the engine's own indexes, TD-05's likely remedy, must hold the read lock for the whole walk, since a lookup returns a live set.
+- The eligibility reader reads the engine's own indexes and holds the read lock for the whole of a plan's build, since a lookup returns a live set. It copies only what each lookup finds, and no longer the whole dataset (TD-05, closed 2026-12-06).
 - Option c stays open for a later slice, once the store knows its read and write rates, and with it a structure that copies only what changed.

@@ -91,3 +91,80 @@ The first two tests and the third were not seeded. They hold what the store alre
 
 - **Where the rule is written.** The brief put it in OB-KDR-006's addendum. OB-KDR-008's decision 4 says the rule is decided "in an addendum to this record", so the maintainer may want it moved there when either is accepted.
 - **Whether `Dataset` becomes disposable.** It would change a public type's shape, which the slice did not allow, so the lock is never disposed (TD-11).
+
+## Addendum, 2026-12-06: the eligibility reader over the engine's indexes, closing TD-05
+
+**Run:** 2026-12-06, Linux x64, 4 cores, .NET SDK 10.0.404 on runtime 10.0.15, workstation GC. Authored by an agent in autonomous mode, so each result below was read in full. The code is at commit `1bc2361`.
+
+**What was built.** The eligibility reader's copy of every quad for each plan is replaced by a reader over the engine's own indexes, used under the dataset's read lock.
+
+- `SparqlEngine.reading` runs a function over lookups of each graph's index, the default graph and each named one, with the read lock held for the whole of the function. A lookup copies what the index holds into a list at once, since the index returns its live set, converts each triple to our terms, and keeps a triple only where its terms equal the ones asked for, so the engine's wider equality of a node never reaches an answer. A lookup used after the function has returned raises `InvalidOperationException`. A stored node with no term gives an error from `reading`, as the copy gave one from `quads`.
+- `EligibilityReader.withReader` gives an `IGraphReader` over those lookups to a function and returns what it returns, each answer distinct and sorted as the copy's were. A plan is built inside the function, and `decide` reads only the plan.
+- `EligibilityReader.snapshot` is removed. Its code is kept in the test project as `CopyingReader`, the oracle, which costs a copy of the whole dataset each time it is made.
+- The lock refuses recursion. Nothing inside `reading` takes it again, and a call of another entry point inside the function raises `LockRecursionException` at once, which a test holds.
+
+| Signature | Change |
+|---|---|
+| `EligibilityReader.snapshot : Dataset -> Result<IGraphReader, string>` | removed |
+| `EligibilityReader.withReader : Dataset -> (IGraphReader -> 'a) -> Result<'a, string>` | new |
+| `SparqlEngine.reading : Dataset -> (Lookups -> 'a) -> Result<'a, string>`, with the interface `Lookups` and the exception `Unrepresentable` | new |
+
+Each is internal to `Obrys.Store` and its tests, as the snapshot was, so the public surface did not change (TD-08).
+
+**Commands and results.**
+
+| Command | Result |
+|---|---|
+| baseline, before any change, `mise exec -- dotnet build --configuration Release` then `mise exec -- dotnet test --no-build --configuration Release` | Build succeeded, 0 warnings, 0 errors. 848 tests passed, 0 failed, 0 skipped |
+| `mise exec -- dotnet restore --locked-mode`, on a tree with every `bin` and `obj` under `src` and `tests` deleted | Restored all twelve projects, no `NU19xx` report |
+| `mise exec -- dotnet build --configuration Release --no-restore` | Build succeeded, 0 warnings, 0 errors |
+| `mise exec -- dotnet test --no-build --configuration Release` | Passed. 852 tests, 0 failed, 0 skipped |
+| the seven tests of `ConcurrencyTests`, twenty times in a loop with `mise exec -- dotnet tests/Obrys.Store.Tests/bin/Release/net10.0/Obrys.Store.Tests.dll --filter "Entry points called together"` | 20 of 20 runs passed 7 of 7, each in 6.5 to 12.9 s |
+
+| Test project | Tests | Passed | Before |
+|---|---|---|---|
+| Obrys.Domain.Tests | 6 | 6 | 6 |
+| Obrys.Store.Tests | 737 | 737 | 733 |
+| Obrys.Eligibility.Tests | 86 | 86 | 86 |
+| Obrys.Application.Tests | 13 | 13 | 13 |
+| Obrys.Publication.Tests | 3 | 3 | 3 |
+| Obrys.Web.Tests | 7 | 7 | 7 |
+
+The run of `Obrys.Store.Tests` took 15.9 s, where it took 6.9 s before, most of it in the test of plans beside writers. No package was added and no lock file changed.
+
+**Tests.** The examples of `EligibilityReaderTests` run through `withReader` with their expectations unchanged, but one. The test that a snapshot does not see a later write now holds that the answer given before the write stands, that a new reader sees the write, and that a reader kept past its function raises, since a detached reader no longer exists. In `ConcurrencyTests` the reader beside the two writers and the property that a later write does not change an answer run through `withReader`.
+
+| New test | Holds |
+|---|---|
+| each lookup agrees with a copy of every quad, for every kind of term and spelling | a property over triples in the default graph and three named ones, with duplicates across graphs, blank nodes, plain, `xsd:string`, language-tagged and datatyped literals, two spellings of one IRI and of one language tag. Every `Objects` and `Subjects` of every pair of stored and generated terms equals the oracle's |
+| a call of another entry point inside the reader's function fails at once, and leaves the dataset usable | `quads`, `runQuery`, `runUpdate`, `addTriples`, `loadTurtle` and `withReader` inside the function each raise `LockRecursionException`, within the two-minute bound, and a write and a read succeed afterwards |
+| a write waits for a reader in progress, which sees none of it | a reader holds the function open while a writer adds a batch. The write has not finished a quarter of a second later, the reader sees the same answer before and after, and the write finishes once the reader ends. The verdict rests on the order of events, since the write cannot finish while the lock holds, whatever the time |
+| plans built through the reader beside two writers never raise and never see part of a write | `runUpdate` moves 40 concepts between two roots of a scheme 150 times in one update each, and `addTriples` adds 150 batches of 25 members beneath the required concept. Four threads build the plan of a hierarchical condition through `withReader` and decide every concept. The moved concepts all decide alike, and so does each batch. Afterwards every concept is Permitted |
+
+**Seeded faults.** Each was applied, the tests were run, and the change was reverted from a saved copy. The totals above come from the run after the last revert.
+
+| # | Seeded fault | What failed |
+|---|---|---|
+| 1 | `reading` takes no lock | in 3 of 3 runs, 4 of the 7 `ConcurrencyTests`. A nested `quads` gave a value where `LockRecursionException` holds. The write finished while a reader held the dataset. The reader beside the writers saw part of a write, 11 to 38 findings a run, for example `batch 1 has 10 members, where 25 hold`. Plans raised `InvalidOperationException: Collection was modified` and saw part of a write, 1 to 9 findings a run, for example `the toggled concepts decide ["Denied"; "Permitted"]` and `batch 62 decides ["Permitted"; "Denied"]` |
+| 2 | a lookup keeps every triple the index gives, with no test of our terms' equality | the oracle property, with `Subjects(Iri ".../q", Iri "https://EXAMPLE.org/obrys/generated/a")` giving `[Blank "b1"]` where the copy gives `[]`. The existing property of the union did not fail, since it asks no second spelling |
+| 3 | `reading` reads the default graph alone | 18 of the 21 tests of the reader, among them both properties and every decision over the fixtures |
+
+**The measurement**, an observation and never a pass condition. A one-off program, not committed, loaded the fixtures and then filler triples in a named graph, ten per invented asset, and built the plan of the fixtures' hierarchical condition `ex:relational` through the copy and through the reader. The two plans were equal at each size. Medians of a run after a warm-up, with the bytes allocated on the measuring thread.
+
+| Quads | Plan through | Runs | Median | Range | Allocated, median |
+|---|---|---|---|---|---|
+| 49,991 | the reader | 50 | 0.366 ms | 0.259 to 0.685 ms | 0.08 MiB |
+| 49,991 | a copy | 50 | 115.6 ms | 86.0 to 186.8 ms | 79.9 MiB |
+| 999,991 | the reader | 50 | 0.342 ms | 0.238 to 0.675 ms | 0.08 MiB |
+| 999,991 | a copy | 5 | 4,911.7 ms | 4,476.1 to 5,385.4 ms | 1,570.4 MiB |
+
+A plan through the reader costs what its lookups find and not the size of the graph, and the read lock is held for that long. The copy grows with the graph. One run on one machine, so the figures show orders of magnitude.
+
+**What could not be shown.**
+
+- Windows and the workflow, which run after the push.
+- That the lock is enough, beyond the runs above. A race that did not show here may show elsewhere.
+- How long a writer waits behind plans of a scheme of real size, which BL-07 measures. TD-06's cycle check grows with the members times the members, and the lock is held for all of it.
+- A stored node with no term. None can enter through the entry points, so the error path of `reading` is not exercised.
+
+**Records changed.** `docs/developer/technical-debt.md` closes TD-05 and brings TD-11 up to date. OB-KDR-006's addendum of 2026-12-06 says what the eligibility reader now does under the rule and in its consequences.
