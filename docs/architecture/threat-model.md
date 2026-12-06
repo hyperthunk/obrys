@@ -67,4 +67,4 @@ Deployment, since none is decided: the host, transport security, secrets, backup
 
 Encryption at rest is the platform's, the cloud database's and blob storage's own. A database in a local file is plain on disk unless the disk is encrypted, so a deployment that holds real data does not use one without it ([OB-KDR-008](decisions/OB-KDR-008-storage-log-of-changes.md), answer 21).
 
-Personal data stays out of the graph until erasure is designed, since a log of changes keeps every removed quad ([OB-KDR-008](decisions/OB-KDR-008-storage-log-of-changes.md), Proposed).
+Personal data stays out of the graph until erasure is designed, since a log of changes keeps every removed quad ([OB-KDR-008](decisions/OB-KDR-008-storage-log-of-changes.md)).
