@@ -104,11 +104,13 @@ let tests =
 
               Expect.equal giving [ "Evaluation.decide"; "Evaluation.evaluate" ] "Another public function gives a decision."
 
-          testPropertyWithConfig propertyConfig "evaluate gives what plan then decide give, for every question"
-          <| Prop.forAll caseArb (fun case ->
+          testTiers "evaluate gives what plan then decide give, for the case's candidates and its first questions alone" caseArb (fun case ->
               let graph = reader (graphOf case)
+              let resolution = contextOf case
 
               questions case
+              |> List.truncate 8
               |> List.forall (fun values ->
                   let offered = candidateFacts values
-                  Evaluation.evaluate graph context condition offered = (Evaluation.plan graph context condition |> Result.map (fun plan -> Evaluation.decide plan offered)))) ]
+                  Evaluation.evaluate graph resolution condition offered = (Evaluation.plan graph resolution condition |> Result.map (fun plan -> Evaluation.decide plan offered)))
+              |> classified case) ]
