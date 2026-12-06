@@ -76,7 +76,7 @@ Each is written by OB-KDR-005, a law as a property and the store against a model
 
 Each of these is unanswered, and none is resolved by this record.
 
-- **The packages.** The file database's, the server database's (which server database is not named), the blob store's and the key service's, each named with its publisher, maintainers, transitive packages and advisory history.
+- **The packages.** The three databases' packages are the candidates of answer 18 and are accepted one by one. The blob store's and the key service's are not named, each with its publisher, maintainers, transitive packages and advisory history.
 - **The projects this record implies**, for the maintainer to accept as an addendum to OB-KDR-002, each with its test project. OB-KDR-006 keeps the engine's types in `Obrys.Store`, so a database project would hold rows and no node of the engine. Candidates, not decided:
   - the log's schema and its statements over the framework's own data interfaces, in `Obrys.Store` or a project of its own
   - a project for the file database and its package
@@ -84,14 +84,14 @@ Each of these is unanswered, and none is resolved by this record.
   - the files interface and its folder implementation, in `Obrys.Store` or a project of its own
   - a project for blob storage and its package
   - a project that reads configuration from the cloud's key service
-- **The schema itself**, its tables, how a term is written in a row, how a position and its guard are realised in each dialect, and whether an entry is checked against LATTICE's patch rules, that the removed quads were in the old state and the added ones were not. The entries mirror LATTICE's patch log exactly (answer 7), which says what an entry holds and not how a row holds it.
+- **The schema itself.** Answered by answer 19, which waits for a spike. Still open is whether an entry is checked against LATTICE's patch rules, that the removed quads were in the old state and the added ones were not.
 - **Which lookups the store needs beyond the evaluator's.** It decides whether the collection of two pair indexes is enough for a deployment that takes it.
-- **Sign-in**, which supplies the principal of every entry, and has a decision of its own to come. Until it exists no entry has a real principal. The design of what ties a principal's identifier to a person, held outside the log where it can be erased, belongs with it (answer 17).
-- **Encryption at rest**, of the database, the files and the snapshots.
-- **Backup schedule and retention.** What a restore is and who bumps the epoch are answered (answer 9), and the file store is backed up as the log is (answer 3).
-- **Where a snapshot's digest is recorded.** A snapshot is a file and decision 8 records a file's digest in the graph by the entry that names it, which a snapshot of that graph cannot hold of itself. Answer 3 leaves a snapshot a derived file and does not say where its digest is kept.
-- **What a reader of the static files sees after an edit.** Answer 1 reads the static files only for a new deployment's first entries. A deployment that edits a shipped vocabulary still serves the release's Turtle unchanged while its graph holds the edit, so a reader of the static content and a decision made from the graph can see two vocabularies under one IRI. Whether the web application keeps serving them, and whether it says so, is not answered.
-- **How an orphan file is told from a file whose entry is yet to be written.** Answer 3 has orphans swept, and a sweep that runs between a file's write and its entry's append would remove a file the entry is about to name.
+- **Sign-in** has a record of its own to come (answer 20). The design of what ties a principal's identifier to a person, held outside the log where it can be erased, belongs with it (answer 17).
+- **Encryption at rest.** Answered by answer 21.
+- **Backup schedule.** Retention and the runbook are answered by answer 22. What a restore is and who bumps the epoch are answered (answer 9), and the file store is backed up as the log is (answer 3).
+- **Where a snapshot's digest is recorded.** Answered by answer 24.
+- **What a reader of the static files sees after an edit.** Answered by answer 25.
+- **How an orphan file is told from a file whose entry is yet to be written.** Answered by answer 23.
 - **A log read from a database.** The spike replayed a file. Reading and decoding rows through a driver was not measured, nor was start-up of the whole application, a real store's skew and long literals, or a vocabulary of 100,000 concepts.
 
 ## Answered by the maintainer, 2026-12-06
@@ -115,3 +115,17 @@ Each answer says which decision it amends. The maintainer accepts the record on 
 15. **Restore.** The restore command restores the log and the file store to one point, or refuses. It never restores one without the other, so an entry never names a file that is gone. It settles the point that a restore of the files to a time earlier than the log's would leave entries naming missing files. Amends decision 8 and sharpens the test of the epoch.
 16. **Profile.** Until Obrys declares a persistence profile, an entry's profile holds one fixed value that says no profile is declared, so the field is never absent. The value is coined in OB-3c under Obrys's own namespace, and no IRI is chosen here. Amends decision 1, and decision 10 where it says Obrys declares no profile.
 17. **Principal.** The log stores an opaque identifier for a principal. What ties that identifier to a person is held outside the log, where it can be erased. The design belongs with sign-in, which has its own decision to come. Amends decision 1 and sharpens the consequence on a removed triple.
+
+## Answered by the maintainer, 2026-12-06, on what was open
+
+These answers continue the numbering above. Each says which decision it amends or which open item it settles.
+
+18. **The databases.** The deployer chooses. We support three. The first is a database in a single file, opened inside our own process with no server and nothing to install, for a laptop, a demonstration, tests and the workflow on Windows. The second is PostgreSQL, which the maintainer runs locally and the Linux workflow can run as a container. The third is SQL Server, for Azure SQL, verified in the Linux workflow by a container since no Azure account is to hand. Each sits in a project of its own with its package, and isolation is verified on each (PRI-59). The packages are still to be accepted one by one, and the candidates are `Microsoft.Data.Sqlite`, `Npgsql` and `Microsoft.Data.SqlClient`. The access is plain ADO.NET with no mapper. Amends decision 2 and answer 4, and settles the open item on the packages as far as the databases go.
+19. **The schema waits for a spike**, `spikes/log-schema/`, that compares the entry's patch kept as one block with a row for each quad joined to its entry by a foreign key, on size and on query time. Settles the open item on the schema, except for the check against LATTICE's patch rules.
+20. **Sign-in has a record of its own to come.** The direction is generic OpenID Connect, which Microsoft Entra ID serves, so a deployment on Azure signs in with Entra ID and another with its own provider. Three roles come from claims, reader, author and administrator. A development-only principal exists locally, and the application refuses to start with it outside development. Settles the open item on sign-in, whose record is still to be written.
+21. **Encryption at rest is the platform's.** It is the cloud database's and blob storage's own, and the disk's for a local file. The threat model says so. Settles the open item on encryption at rest.
+22. **Backup and retention.** A runbook and the restore command. The log's database and the file store are backed up, and snapshots are not. The log is not truncated for now. Settles the open item on backup and retention.
+23. **The orphan sweep.** Files are keyed by their content digest, so writing one twice is harmless. The sweep is an operator's command that removes a file no entry names and that is older than a grace period, a day by default, with the time passed in as an input (PRI-56). Amends decision 8, and settles the open item on telling an orphan from a file whose entry is yet to be written.
+24. **A snapshot's digest** is recorded in the log's database beside the position it was taken at. Settles the open item on where a snapshot's digest is recorded.
+25. **Static files after an edit** show what shipped in a release and are labelled so. The current vocabulary is always served from the graph. Settles the open item on what a reader of the static files sees after an edit, and sharpens decision 7.
+26. **Plans are cached above the store.** A plan is kept by `Obrys.Application`, keyed by the criterion, the resolution context and the log position it was built at. A plan reads criteria, contracts, bindings and a vocabulary and never an asset, so vocabularies and governing instruments sit in named graphs of their own, apart from the estate's data, and only a write to those graphs clears plans, all of them for now. After replay a background task builds the plans of instruments in force, a request for one not yet ready builds it on demand, and a new criterion is planned when it is authored. It is built with OB-5.
