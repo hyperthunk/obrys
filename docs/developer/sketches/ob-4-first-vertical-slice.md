@@ -2,7 +2,7 @@
 
 # OB-4, the first vertical slice: sketch
 
-**Status:** a sketch, cut again on 2026-12-05 around [OB-KDR-007](../../architecture/decisions/OB-KDR-007-eligibility-evaluated-at-run-time.md), for the maintainer's review. The answers the maintainer gave that day are recorded below as decided. The rest is proposed.
+**Status:** a sketch, cut again on 2026-12-05 around [OB-KDR-007](../../architecture/decisions/OB-KDR-007-eligibility-evaluated-at-run-time.md), for the maintainer's review. The answers the maintainer gave that day and on 2026-12-06 are recorded below as decided. The rest is proposed.
 **Slice:** OB-4 of the [foundations plan](../plans/foundations.md), proposed here as four slices.
 
 ## What the slice must show
@@ -15,9 +15,11 @@ One standard with one clause, for example "an application runs on a relational d
 
 | Decision | What the twenty assets cover |
 |---|---|
-| Permitted | typed by the required concept. Typed by a concept beneath it, ours and the deployment's |
-| Denied | typed by the excluded concept or one beneath it. Typed by a concept of the scheme outside the required one |
-| Undetermined | no type. Several types. A type outside the scheme. A type joined to nothing in it. A type strictly above the exclusion |
+| Permitted | typed by a concept beneath the required one that is neither the exclusion nor above or beneath it, ours and the deployment's |
+| Denied | typed by the excluded concept or one beneath it (L10). Typed by a member of the scheme outside the required concept, one above it, a sibling, or one joined to nothing in a scheme with links |
+| Undetermined | no type, `MissingCandidate`. Several types, `SeveralCandidates`. A type outside the scheme, `OutsideScheme`. A type that is the required concept itself, which is strictly above the exclusion beneath it, `AboveExclusion` (L11) |
+
+Amended 2026-12-06 to what the evaluator decides, row by row, under this clause in `ExampleTests.fs` ("The sketch's table of assets") and over the store's fixtures in `EligibilityReaderTests.fs`. The table first had the required concept Permitted and a type joined to nothing Undetermined, which LATTICE's laws do not give. The natural clause therefore leaves an asset typed only by the broad concept Undetermined until it is typed more precisely. This is LATTICE's meaning, since the asset may or may not fall under the exclusion, and the page that shows such a decision must say why (OB-5).
 
 Each row of Undetermined has its own reason, and the test names it. A model that folds an absent fact into Denied or Permitted is the fault OB-4 is built to find.
 
@@ -44,7 +46,7 @@ LATTICE splits this work across two pieces, read on 2026-12-05. Its compiler's p
 
 - **The plan.** Read a condition. Resolve its scheme contract to a scheme for the time and scopes given, by LATTICE's rule: the binding whose scopes are a strict superset wins, a tie is a conflict, and no applicable binding falls back to the contract's bound scheme. Read the walked relation. Refuse a scheme whose relation holds a cycle among its members. Ignore a link with an end outside the members, as LATTICE's plan module and reference evaluator do, and list it as a warning (decided 2026-12-06, below). Hold the required and excluded concepts, the strategy, and whether the scheme has any link of the relation.
 - **The evaluator.** Given a plan and a candidate, decide by LATTICE's table: an absent candidate, several, one outside the scheme, or no scheme, is Undetermined with its reason. A match of an exclusion is Denied. A concept strictly above an exclusion and otherwise admitted is Undetermined. A scheme with no link of the relation and a candidate not named is Undetermined. A match of a required concept is Permitted. Anything else is Denied.
-- **The walk.** Ancestors by the relation, breadth first with a visited set, over asserted triples of the union of the graphs, ignoring an object that is not an IRI. The graph API spike showed this agrees with a hand-written oracle in every case and what a caller must do to keep it so.
+- **The walk.** Ancestors by the relation, breadth first with a visited set, over asserted triples of the union of the graphs, among the scheme's members, ignoring an object that is not an IRI. The graph API spike showed this agrees with a hand-written oracle in every case and what a caller must do to keep it so.
 - **Interpreted or kept.** A plan is built once for a version of a criterion, its resolved binding and its vocabulary, and kept until one of them changes. Whether the kept thing is the plan or a function made from it is decided by measurement and changes no result.
 
 ## Tests, by OB-KDR-005
@@ -52,7 +54,7 @@ LATTICE splits this work across two pieces, read on 2026-12-05. Its compiler's p
 - **The example.** The twenty assets give the expected decision, evidence and reason for each.
 - **A model.** A few lines of F# decide from sets and a parent map. A generator builds schemes, as trees, diamonds, flat schemes and schemes with a deployment's additions, with conditions and candidates. The evaluator agrees with the model on every generated case. A shrinker of our own removes assets, then concepts, then links.
 - **The oracle.** For the fixture's condition the committed compiled query, run through `Obrys.Store`'s entry point, agrees with the evaluator on every generated graph. A difference is read against the engine's recorded defects before either is called wrong. The spikes showed the query's form for "at or beneath" right, and its form for "above" wrong where the relation has a cycle, which the plan refuses.
-- **Laws.** The order of triples changes no decision. Adding a concept beneath a required one changes no decision of a candidate that was not typed by it. Adding a concept beneath an excluded one changes nothing above the exclusion that was already Undetermined. Removing a fact a decision read never moves it to Permitted. A cyclic scheme is refused and never evaluated.
+- **Laws.** The order of triples changes no decision. Adding a concept beneath a required one changes no decision of a candidate it does not offer, where the scheme already has a link between two members. Adding a concept beneath an excluded one changes nothing above the exclusion that was already Undetermined. Removing a fact that offers the one candidate, places it in the scheme, or links it towards a required concept on no route to an exclusion never moves a decision to Permitted, under a condition that is not negated. A scheme with a cycle among its members is refused and never evaluated. The two laws as first written here do not hold, and `ExampleTests.fs` holds a counterexample for each. Over a flat scheme the first link moves an unnamed member from NoHierarchy to Denied (L14). Removing a link that placed the candidate beneath an exclusion, an excluded concept, the only required concept (L12 then admits every member), one of two candidates, or any fact under negation can move a decision to Permitted. The narrowed forms are in `LawTests.fs`, and the [Validation Pack](../validation/OB-4a.md) lists them.
 - **LATTICE's cases.** The four eligibility cases of its conformance corpus, read from the pinned tree, give their expected decisions. Its fuller corpus is taken when a release carries it.
 - **One code path.** A test calls the function a page would call to try a criterion, and shows it is the function an evaluation calls.
 
@@ -80,11 +82,17 @@ OB-4a can start now. It is where most of the risk is, and it waits on nothing ou
 - Vocabularies are loaded and not compiled in, and a deployment may replace one whole.
 - Eligibility is evaluated at run time (OB-KDR-007), the first plan covers concept conditions with a single candidate, and the interface lives in a project of its own.
 
+## Decided by the maintainer, 2026-12-06
+
+- A link of the walked relation with an end outside the scheme's members is ignored and listed as a warning, as LATTICE's plan module and reference evaluator do, and only a cycle among the members is refused ([OB-KDR-007](../../architecture/decisions/OB-KDR-007-eligibility-evaluated-at-run-time.md), addendum of 2026-12-06).
+- A decision reaches a page through `Obrys.Application`'s own types. `Obrys.Web` and `Obrys.Publication` never reference `Obrys.Eligibility`.
+- Questions 1 and 2 below were answered on 2026-12-05, and are marked so.
+
 ## Open, for the maintainer
 
-**1. What the evaluator reads the graph through.** Only `Obrys.Store` may name a type of the engine (OB-KDR-006). The new project therefore states a small reader of its own, a few lookups by subject and predicate and by predicate and object over terms of our own, and `Obrys.Store` implements it. The alternative is to put the plan and evaluator inside `Obrys.Store`, which is simpler and ties them to the engine, against the wish to replace them whole with what LATTICE generates. Leaning the reader.
+**1. What the evaluator reads the graph through.** Answered by the maintainer, 2026-12-05, with OB-KDR-007 and the addendum to OB-KDR-002 for a project for eligibility. `Obrys.Eligibility` states the reader, `IGraphReader`, and `Obrys.Store` implements it. The question as it was put follows. Only `Obrys.Store` may name a type of the engine (OB-KDR-006). The new project therefore states a small reader of its own, a few lookups by subject and predicate and by predicate and object over terms of our own, and `Obrys.Store` implements it. The alternative is to put the plan and evaluator inside `Obrys.Store`, which is simpler and ties them to the engine, against the wish to replace them whole with what LATTICE generates. Leaning the reader.
 
-**2. The project's name, and where it sits in the layer rule.** Leaning `Obrys.Eligibility`, depending on nothing but F#'s core library, with `Obrys.Store` and `Obrys.Application` depending on it. A new project is a change to the layout, so it is an addendum to OB-KDR-002.
+**2. The project's name, and where it sits in the layer rule.** Answered by the maintainer, 2026-12-05, in the same addendum to OB-KDR-002. The project is `Obrys.Eligibility`, referencing no package and no project, with `Obrys.Store` and `Obrys.Application` depending on it. The question as it was put follows. Leaning `Obrys.Eligibility`, depending on nothing but F#'s core library, with `Obrys.Store` and `Obrys.Application` depending on it. A new project is a change to the layout, so it is an addendum to OB-KDR-002.
 
 **3. The modules' names.** Answered by the maintainer, 2026-12-05, and recorded as an addendum to OB-KDR-002. Governing instruments are the module `governance` at `https://www.nebularis.org/governance#`, prefix `govn`. The enterprise's data is the module `estate` at `https://www.nebularis.org/it-asset-management#`, prefix `itam`.
 

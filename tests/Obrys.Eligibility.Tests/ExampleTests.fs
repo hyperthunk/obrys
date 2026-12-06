@@ -23,6 +23,21 @@ let private technology: Case =
       Negated = false
       Unresolved = false }
 
+/// The sketch's clause, "an application runs on a relational database, and not on one whose vendor has ended support", over a small scheme of technology types. The relational database is required and the unsupported one excluded beneath it. The in-house relational database is the one concept the deployment adds, beneath one of ours. The message queue is a member joined to nothing, and the mainframe file a concept outside the scheme.
+let private clause: Case =
+    { Members = [ "database"; "relational"; "unsupported"; "unsupported-v1"; "open"; "document"; "queue"; "in-house" ]
+      Outsiders = [ "mainframe" ]
+      Links = [ "relational", "database"; "unsupported", "relational"; "unsupported-v1", "unsupported"; "open", "relational"; "document", "database"; "in-house", "open" ]
+      Stray = []
+      Noise = []
+      Matching = ByHierarchy
+      Walked = Broader
+      Required = [ "relational" ]
+      Excluded = [ "unsupported" ]
+      Candidates = []
+      Negated = false
+      Unresolved = false }
+
 let private outcome (case: Case) (values: string list) : Result<Outcome, Refusal> = evaluateCase case values |> Result.map outcomeOf
 
 let private refusal (facts: Fact list) : Refusal option =
@@ -116,6 +131,28 @@ let tests =
                     Expect.equal (outcome technology [ "c2" ]) (Ok D) "c2 is not beneath c1."
                     Expect.equal (outcome technology [ "c0" ]) (Ok D) "c0 is above c1, not beneath it."
                     Expect.equal (outcome { technology with Excluded = [] } [ "c3" ]) (Ok P) "c3 is beneath c1." ]
+
+          testList
+              "The sketch's table of assets, row by row, under its clause"
+              [ testCase "Permitted, a type beneath the required concept that is neither the exclusion nor above or beneath it, ours and the deployment's"
+                <| fun () ->
+                    Expect.equal (outcome clause [ "open" ]) (Ok P) "Ours."
+                    Expect.equal (outcome clause [ "in-house" ]) (Ok P) "The deployment's, beneath ours."
+
+                testCase "Denied, a type that is the exclusion or beneath it, and a member of the scheme outside the required concept"
+                <| fun () ->
+                    Expect.equal (outcome clause [ "unsupported" ]) (Ok D) "The exclusion (L10)."
+                    Expect.equal (outcome clause [ "unsupported-v1" ]) (Ok D) "Beneath the exclusion (L10)."
+                    Expect.equal (outcome clause [ "document" ]) (Ok D) "A sibling of the required concept."
+                    Expect.equal (outcome clause [ "database" ]) (Ok D) "Above the required concept."
+                    Expect.equal (outcome clause [ "queue" ]) (Ok D) "A member joined to nothing, in a scheme with links."
+
+                testCase "Undetermined, no type, several types, a type outside the scheme, and the required concept itself, which is strictly above the exclusion"
+                <| fun () ->
+                    Expect.equal (outcome clause []) (Ok(U MissingCandidate)) "No type."
+                    Expect.equal (outcome clause [ "open"; "document" ]) (Ok(U SeveralCandidates)) "Two types."
+                    Expect.equal (outcome clause [ "mainframe" ]) (Ok(U OutsideScheme)) "Outside the scheme."
+                    Expect.equal (outcome clause [ "relational" ]) (Ok(U AboveExclusion)) "The broad concept itself (L11)." ]
 
           testList
               "Where the sketch's laws as first written do not hold under LATTICE's semantics"
