@@ -2,7 +2,7 @@
 
 # Storage behind the in-memory graph, and a deployment's files: sketch
 
-**Status:** a sketch, 2026-12-05, whose questions the maintainer answered on 2026-12-05 and 2026-12-06. Carried into [OB-KDR-008](../../architecture/decisions/OB-KDR-008-storage-log-of-changes.md), Proposed 2026-12-06. Its content stays here until the maintainer decides it can go.
+**Status:** a sketch, 2026-12-05, whose questions the maintainer answered on 2026-12-05 and 2026-12-06. Carried into [OB-KDR-008](../../architecture/decisions/OB-KDR-008-storage-log-of-changes.md), accepted 2026-12-06. Its content stays here until the maintainer decides it can go.
 
 ## What is wanted
 

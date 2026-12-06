@@ -25,6 +25,14 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
 | OB-3a | the store on dotNetRDF, with a function of our own in place of one faulty built-in, and a check that refuses what is left | built 2026-12-05 |  |
 | OB-3b | whether the in-memory graph is safe with a writer beside readers | built 2026-12-06 | OB-3a |
+| OB-3c | the log of changes over the file database, its schema, an append that mirrors LATTICE's patch log, and the in-memory graph rebuilt by replay | planned | OB-3b, the file database's package decided |
+| OB-3d | a snapshot at an entry of the log, and start-up from it with a replay of the entries after it | planned | OB-3c |
+| OB-3e | the files interface over a folder, a file written first and then the entry that names it, and a sweep of orphan files | planned | OB-3c |
+| OB-3f | the log over the server database, in a project of its own | planned | OB-3c, the server database's package decided |
+| OB-3g | the files interface over blob storage, in a project of its own | planned | OB-3e, the blob store's package decided |
+| OB-3h | configuration that names where each secret is, with none committed | planned | OB-3c, the key service's package decided |
+| OB-3i | the vocabularies we ship copied into the web application's static content at build, and loaded as the first entries of a deployment's log | planned | OB-3c, OB-4b |
+| OB-3j | the review of a release's changed vocabulary a deployment already holds, applied as a log entry on a person's word | planned | OB-3i, OB-4b |
 | OB-4a | the plan and the evaluator in `Obrys.Eligibility`, with their model and laws | built 2026-12-05 |  |
 | OB-4b | the two modules, the vocabulary, the twenty assets and the oracle | planned | OB-3, OB-4a |
 | OB-4c | evidence bindings | planned | OB-4b |
@@ -53,3 +61,4 @@ The repository's first layout is written: the working agreement, the licences, t
 - 2026-12-06: the maintainer answered the open questions of OB-KDR-008, recorded in it with the record still Proposed, and OB-3c to OB-3i adjusted in the plan, with OB-3j proposed for the review of a release's changed vocabulary. None is on this board.
 - 2026-12-06: TD-05 closed. The store's eligibility reader reads the engine's own indexes under the dataset's read lock through `withReader`, in place of a copy of every quad for each plan. A plan for the fixtures' hierarchical condition costs 0.34 ms and 0.08 MiB at 50,000 and at a million triples, where the copy cost 116 ms and 4.9 s, recorded in the addendum to the [OB-3b Validation Pack](../validation/OB-3b.md). TD-11 updated.
 - 2026-12-06: the Eligibility generators grew to a sized domain of up to 1,000 members in two tiers, with a model free of the evaluator, generated preconditions, two new laws, a staged shrinker and a test of the distribution they give. Four further seeded faults were caught and shrunk, one of which the earlier generators let pass. No defect was found in the evaluator. TD-06 measured, TD-12 and TD-13 raised.
+- 2026-12-06: the maintainer accepts OB-KDR-008 and confirms OB-3j is wanted. The record's three unresolved points are answered (a restore returns the log and the files to one point or refuses, an entry's profile holds one fixed value until a profile is declared, and the log holds an opaque principal identifier with what ties it to a person held outside it), PDD-02 leaves the register, since its answer, a log of changes in a relational database with the in-memory graph rebuilt from it, is neither of the row's two options, and OB-3c to OB-3j are on this board as planned, none building.

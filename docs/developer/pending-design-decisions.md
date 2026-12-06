@@ -6,4 +6,3 @@ A design question that must be answered before something can be built. A row lea
 
 | # | Decision | Raised | Cost of deferring | Options known | Waits for | Bears on |
 |---|---|---|---|---|---|---|
-| PDD-02 | **Where the system of record is kept is not chosen.** | 2026-12-03, the maintainer | `Obrys.Store` has no target | a relational database with a row for each aggregate and its version, or a document database with a document for each aggregate, the graph held in memory either way | the first vertical slice, OB-4, which shows how large an aggregate is | OB-KDR-002, OB-4 |
