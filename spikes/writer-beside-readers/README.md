@@ -108,7 +108,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 mise exec dotnet@10.0 -- dotnet ru
 
 ### The self-checks
 
-All passed. Every reader failed half way through a batch and passed at generations 0 and 1 on every target. The final-state check caught a lost batch, a dropped triple was caught with 1 missing, and the index check reported "subject lookup for …counter gives 0, the scan 1" on the faulty collection. The toy gave torn reads in 2,311 of 2,337 reads and a lost update, in 3 of 3 runs. The deadlock gave `HANG` through the watchdog, and the hang with no watchdog was killed at 10.0 s.
+All passed. Every reader failed half way through a batch and passed at generations 0 and 1 on every target. The final-state check caught a lost batch, a dropped triple was caught with 1 missing, and the index check reported "subject lookup for …counter gives 0, the scan 1" on the faulty collection. The toy gave torn reads in 2,325 of 2,351 reads and a lost update, in 3 of 3 runs. The deadlock gave `HANG` through the watchdog, and the hang with no watchdog was killed at 10.0 s.
 
 ### The probes
 
@@ -157,7 +157,7 @@ No hang was seen in any cell. The exceptions, with the frames the run printed.
 - **A reader beside a graph-API writer** on the plain graph and the dataset. `InvalidOperationException` ("Collection was modified") from the enumerator of an index's `HashSet`, in the copy (78,238 of 78,249 copies on the graph, 51,173 of 51,184 on the dataset, so a copy that did not throw was rare, and each that finished was whole) and in the lookup (75,423 on the graph, 36,820 on the dataset). `NullReferenceException` in `MultiDictionary.TryGetValue` and `BinaryTree.Find` under `TreeIndexedTripleCollection.WithPredicate`, which is a lookup in a tree being rebalanced.
 - **A graph-API reader beside a SPARQL writer** on the dataset. The same, 20,122 copies and 13,163 lookups, since the processor's write lock is not one the graph API takes.
 - **A SPARQL reader beside a graph-API writer** on the dataset. `InvalidOperationException` in `SparqlEvaluationContext.Evaluate` under `LeviathanQueryProcessor.ProcessTriplePattern` (5,036 for sparql-gen, 1,603 and 245 for sparql-sides), and one `NullReferenceException` in `TriplePattern.Evaluate`. These escape a caller that catches only `RdfException`, as `runQuery` did.
-- **Two graph-API writers** on the graph and the dataset. `IndexOutOfRangeException` in `Dictionary.TryInsert` under `MultiDictionary.Add` in both writers, `ArgumentException` for a duplicate key, and `NullReferenceException` in `BinaryTree.Find` under `UnindexSimple`. Afterwards the indexes disagreed with the triples, for example "the count says 49886 and the scan gives 49887".
+- **Two graph-API writers** on the graph and the dataset. `IndexOutOfRangeException` in `Dictionary.TryInsert` under `MultiDictionary.Add` in both writers, `ArgumentException` for a duplicate key, and `NullReferenceException` in `BinaryTree.Find` under `UnindexSimple`. Afterwards the indexes disagreed with the triples, for example "the count says 49858 and the scan gives 49857".
 - **A graph-API writer and a SPARQL writer** on the dataset. `IndexOutOfRangeException` under `MultiDictionary.Add` from both. On the thread-safe dataset, `NullReferenceException` in `GraphPersistenceWrapper.Flush` under `BaseTransactionalDataset.Flush` from the merge, and in `GraphPersistenceWrapper.Discard` under `ProcessCommandSet`, an `RdfException` "graph … does not exist" in `GetModifiableGraph`, an `ArgumentNullException` "Parent cannot be null", and an `ArgumentOutOfRangeException` in `List.get_Item` under `GraphPersistenceWrapper.Flush`. The merge's flush takes no lock, so it races the processor over the transaction's unlocked list and store.
 
 ### The costs
@@ -213,7 +213,7 @@ A copy of every triple into a list took 425.567 ms, and into a new indexed graph
 5. **The thread-safe types stop the exceptions on one writer and stop nothing else.** A reader still sees half a batch, a read-modify-write still loses updates, and a graph-API writer beside a SPARQL writer still races the transaction.
 6. **The dataset's lock cannot be borrowed.** It refuses recursion, and a processor that fails to enter it releases the caller's hold (P1). A caller that wants to hold a lock around a processor call needs its own.
 7. **A failed command set is undone, after its earlier operations were visible** to anyone reading by the graph API (P3 with the source of `GraphPersistenceWrapper`).
-8. **A lock of our own around every read and write held in every run**, at a cost per call that the runs did not separate from noise, and with readers held off during a write. A snapshot swapped at each commit held too, and reads ran without a lock at about three times the lookups and twelve to thirteen times the walks of the dataset, at the cost of a copy of the whole graph per commit.
+8. **A lock of our own around every read and write held in every run**, at a cost per call that the runs did not separate from noise, and with readers held off during a write. A snapshot swapped at each commit held too, and reads ran without a lock at about three times the lookups and twelve to thirteen times the walks of the dataset at 50,000 triples, and 1.7 times the lookups and 4.7 times the walks at a million, at the cost of a copy of the whole graph per commit.
 
 ## The rule proposed
 
