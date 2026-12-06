@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="dotNetRdf.Core" Version="3.5.2" />
+    <!-- Pins the patched version of a package that dotNetRdf.Core brings in, as the other spikes do. -->
+    <PackageReference Include="AngleSharp" Version="1.11.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The plan and the decision, through the project's public surface alone. FSharp.Core comes with it. -->
+    <ProjectReference Include="../../src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
+  </ItemGroup>
+</Project>
