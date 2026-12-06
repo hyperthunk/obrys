@@ -323,7 +323,7 @@ module internal Planning =
                     | None -> Ok(Unresolved named)
                     | Some(scheme, chosen) -> readScheme reader walks relation scheme [ named; chosen ] |> Result.map Read))
 
-    /// Builds the plan for a condition, or the refusal that says why none was built.
+    /// Builds the plan for a condition, or the refusal that says why none was built. A condition with several defects is refused for one of them, and which one is unspecified, since the order in which the plan reads a condition is not part of its contract.
     let build (reader: IGraphReader) (context: ResolutionContext) (condition: Term) : Result<Plan, Refusal> =
         result {
             let! strategy = strategy reader condition

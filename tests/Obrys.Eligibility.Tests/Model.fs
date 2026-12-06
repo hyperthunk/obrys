@@ -449,8 +449,8 @@ let analyse (case: Case) : Analysis =
 let firstOnCycle (analysis: Analysis) : string option =
     Set.unionMany analysis.Cycles |> Set.toList |> List.tryHead
 
-/// The refusal the plan gives, in the order it reads the condition: its strategy, its wildcard policy, its concepts, its relation, its scheme, and last its negation.
-let refusalOf (analysis: Analysis) : Refusal option =
+/// The refusals that apply to a case, any one of which the plan may give, since the order in which it reads a condition is not part of its contract. Where the strategy cannot be read, a refusal that rests on it does not apply: the relation, a cycle, and the scheme unless the condition names no required concept.
+let refusalsOf (analysis: Analysis) : Refusal list =
     let case = analysis.Case
 
     let strategy =
@@ -470,9 +470,13 @@ let refusalOf (analysis: Analysis) : Refusal option =
     let relation =
         if case.Matching = ByHierarchy && case.Walked = KindOf && case.Defect = Some UndeclaredRelation then Some(UnknownRelation(condition, kindOf)) else None
 
-    let schemeRead =
+    let schemeRefused =
         match analysis.State with
         | Error refused -> Some refused
+        | _ -> None
+
+    let cycle =
+        match analysis.State with
         | Ok(Resolved choice) when case.Matching = ByHierarchy ->
             firstOnCycle analysis |> Option.map (fun through -> Cycle(schemeOf choice, readRelation case, concept through))
         | _ -> None
@@ -480,7 +484,15 @@ let refusalOf (analysis: Analysis) : Refusal option =
     let negation =
         if case.Defect = Some UnreadableNegation then Some(UnreadableValue(fact condition (elgTerm "negated") (Literal("yes", None, None)))) else None
 
-    [ strategy; wildcard; concepts; relation; schemeRead; negation ] |> List.tryPick id
+    let onStrategy =
+        if Option.isNone strategy then [ relation; schemeRefused; cycle ]
+        elif List.isEmpty case.Required then [ schemeRefused ]
+        else []
+
+    [ strategy; wildcard; concepts ] @ onStrategy @ [ negation ] |> List.choose id
+
+/// One refusal that applies to a case, or none where the plan builds.
+let refusalOf (analysis: Analysis) : Refusal option = refusalsOf analysis |> List.tryHead
 
 /// The model's decision for the values a question offers, where the plan builds.
 let decideWith (analysis: Analysis) (values: string list) : Outcome =
@@ -518,11 +530,11 @@ let decideWith (analysis: Analysis) (values: string list) : Outcome =
     | true, D -> P
     | _ -> plain
 
-/// The model's answer for the values a question offers, the refusal where the plan refuses.
-let answerWith (analysis: Analysis) (values: string list) : Result<Outcome, Refusal> =
-    match refusalOf analysis with
-    | Some refused -> Error refused
-    | None -> Ok(decideWith analysis values)
+/// The model's answer for the values a question offers, the refusals that apply where the plan refuses.
+let answerWith (analysis: Analysis) (values: string list) : Result<Outcome, Refusal list> =
+    match refusalsOf analysis with
+    | [] -> Ok(decideWith analysis values)
+    | refusals -> Error refusals
 
 /// The warnings the plan gives where it builds and reads a scheme: the cycle among the members, under a condition that does not walk, then each link of the relation it reads with one end a member and the other not, sorted.
 let warningsWith (analysis: Analysis) : Warning list =
@@ -571,8 +583,9 @@ let cycleThrough (case: Case) : string option =
     | _ -> None
 
 let refusal (case: Case) : Refusal option = refusalOf (analyse case)
+let refusals (case: Case) : Refusal list = refusalsOf (analyse case)
 let decide (case: Case) (values: string list) : Outcome = decideWith (analyse case) values
-let answer (case: Case) (values: string list) : Result<Outcome, Refusal> = answerWith (analyse case) values
+let answer (case: Case) (values: string list) : Result<Outcome, Refusal list> = answerWith (analyse case) values
 let warnings (case: Case) : Warning list = warningsWith (analyse case)
 
 /// A hash of a name that is the same in every process, FNV-1a over its characters, since a string's own hash code changes from run to run.

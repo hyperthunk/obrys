@@ -21,7 +21,7 @@ let private caseName (value: obj) : string =
     let found, _ = FSharpValue.GetUnionFields(value, value.GetType())
     found.Name
 
-/// The labels of a case: its classes, how its contract resolved, its refusal, or the decision for its own candidates and for each concept it names alone.
+/// The labels of a case: its classes, how its contract resolved, each refusal that applies, or the decision for its own candidates and for each concept it names alone.
 let labels (case: Case) : string list =
     let analysis = analyse case
 
@@ -33,15 +33,15 @@ let labels (case: Case) : string list =
         | _ -> []
 
     let outcomes =
-        match refusalOf analysis with
-        | Some refused -> [ "refusal " + caseName refused ]
-        | None ->
+        match refusalsOf analysis with
+        | [] ->
             case.Candidates :: (case.Required @ case.Excluded @ case.Outsiders @ case.Members |> List.distinct |> List.truncate 12 |> List.map List.singleton)
             |> List.map (fun values ->
                 match decideWith analysis values with
                 | P -> "Permitted"
                 | D -> "Denied"
                 | U reason -> "Undetermined " + caseName reason)
+        | refused -> refused |> List.map (fun refusal -> "refusal " + caseName refusal)
 
     Classes.labels case @ resolution @ outcomes |> List.distinct
 
