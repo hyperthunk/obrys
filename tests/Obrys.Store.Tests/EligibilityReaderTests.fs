@@ -219,10 +219,12 @@ let tests =
                         { Subject = technology lower; Property = Obrys.Eligibility.Iri "http://www.w3.org/2004/02/skos/core#broader"; Value = technology upper }
 
                     let listed (condition: string) =
-                        Evaluation.plan fixtures.Value march (ex condition) |> Result.map Evaluation.ignoredLinks
+                        Evaluation.plan fixtures.Value march (ex condition) |> Result.map Evaluation.warnings
 
-                    Expect.equal (listed "relational") (Ok [ broader "hybrid" "database"; broader "mainframe-file" "database"; broader "message-queue" "cloud" ]) "The technology types."
-                    Expect.equal (listed "cloud-hosted") (Ok [ broader "hybrid" "database"; broader "message-queue" "cloud" ]) "The hosting models."
+                    let ignored (links: Obrys.Eligibility.Fact list) = Ok(links |> List.map Obrys.Eligibility.IgnoredLink)
+
+                    Expect.equal (listed "relational") (ignored [ broader "hybrid" "database"; broader "mainframe-file" "database"; broader "message-queue" "cloud" ]) "The technology types."
+                    Expect.equal (listed "cloud-hosted") (ignored [ broader "hybrid" "database"; broader "message-queue" "cloud" ]) "The hosting models."
                     Expect.equal (listed "open-relational-exactly") (Ok []) "Exact match with a required concept reads no scheme."
 
                 testCase "a decision names the facts it read, from several graphs"

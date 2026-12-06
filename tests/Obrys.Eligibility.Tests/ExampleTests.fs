@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Examples, each documenting one case where no law states it alone: a case for each reason for Undetermined, each refusal, the resolution of a contract's bindings, and the cases where the sketch's laws as first written do not hold under LATTICE's semantics.
+/// Examples, each documenting one case where no law states it alone: a case for each reason for Undetermined, each refusal, each warning, the resolution of a contract's bindings, and the cases where the sketch's laws as first written do not hold under LATTICE's semantics.
 module Obrys.Eligibility.Tests.ExampleTests
 
 open System
@@ -38,7 +38,16 @@ let private clause: Case =
       Negated = false
       Unresolved = false }
 
+/// The small scheme with a link from c0 back down to c3, which closes a cycle of c3, c1 and c0 among the members. c0 is the first of them by IRI.
+let private cyclic: Case = { technology with Links = technology.Links @ [ "c0", "c3" ] }
+
+/// The warning the plan gives for the cycle of the small scheme.
+let private cycleWarning: Warning = CycleAmongMembers(scheme, skosTerm "broader", concept "c0")
+
 let private outcome (case: Case) (values: string list) : Result<Outcome, Refusal> = evaluateCase case values |> Result.map outcomeOf
+
+let private warned (facts: Fact list) : Result<Warning list, Refusal> =
+    Evaluation.plan (reader facts) context condition |> Result.map Evaluation.warnings
 
 let private refusal (facts: Fact list) : Refusal option =
     match Evaluation.plan (reader facts) context condition with
@@ -200,9 +209,7 @@ let tests =
                     Expect.equal (outcome case [ "c3" ]) (Ok D) "c3 is still excluded."
                     Expect.equal (outcome case [ "o0" ]) (Ok(U OutsideScheme)) "o0 is still outside the scheme."
 
-                    match Evaluation.plan (reader (graphOf case)) context condition with
-                    | Ok plan -> Expect.equal (Evaluation.ignoredLinks plan) [ broader "c2" "o0"; broader "o0" "c1" ] "Both links, sorted."
-                    | Error refused -> failtestf "The plan was refused: %A" refused
+                    Expect.equal (warned (graphOf case)) (Ok [ IgnoredLink(broader "c2" "o0"); IgnoredLink(broader "o0" "c1") ]) "Both links, sorted."
 
                 testCase "a route from a member through a concept outside the scheme to another member does not connect them"
                 <| fun () ->
@@ -224,17 +231,18 @@ let tests =
                     Expect.equal (outcome case [ "c1" ]) (Ok(U AboveExclusion)) "c1 is still strictly above c3."
                     Expect.equal (outcome case [ "c3" ]) (Ok D) "c3 is still excluded."
 
-                    match Evaluation.plan (reader (graphOf case)) context condition with
-                    | Ok plan -> Expect.equal (Evaluation.ignoredLinks plan) [ broader "c0" "o0"; broader "o0" "c3" ] "Both links of the route."
-                    | Error refused -> failtestf "The plan was refused: %A" refused
+                    Expect.equal (warned (graphOf case)) (Ok [ IgnoredLink(broader "c0" "o0"); IgnoredLink(broader "o0" "c3") ]) "Both links of the route, and no cycle."
+
+                testCase "a cycle that passes through a concept outside the scheme is not warned of under a match by equality"
+                <| fun () ->
+                    let case = { technology with Matching = ByEquality; Required = []; Stray = [ "c0", "o0"; "o0", "c3" ] }
+                    Expect.equal (warned (graphOf case)) (Ok [ IgnoredLink(broader "c0" "o0"); IgnoredLink(broader "o0" "c3") ]) "Both links of the route, and no cycle."
 
                 testCase "a link between two concepts outside the scheme is ignored and not listed"
                 <| fun () ->
                     let facts = broader "o0" "o1" :: graphOf technology
 
-                    match Evaluation.plan (reader facts) context condition with
-                    | Ok plan -> Expect.isEmpty (Evaluation.ignoredLinks plan) "It touches no member."
-                    | Error refused -> failtestf "The plan was refused: %A" refused
+                    Expect.equal (warned facts) (Ok []) "It touches no member."
 
                 testCase "a link whose value is a literal is not read, and is listed"
                 <| fun () ->
@@ -242,9 +250,7 @@ let tests =
                     let facts = link :: graphOf technology
                     Expect.equal (Evaluation.evaluate (reader facts) context condition (candidateFacts [ "c2" ]) |> Result.map outcomeOf) (Ok D) "c2 is still not beneath c1."
 
-                    match Evaluation.plan (reader facts) context condition with
-                    | Ok plan -> Expect.equal (Evaluation.ignoredLinks plan) [ link ] "The literal is no member."
-                    | Error refused -> failtestf "The plan was refused: %A" refused
+                    Expect.equal (warned facts) (Ok [ IgnoredLink link ]) "The literal is no member."
 
                 testCase "a plan that reads no scheme lists no link"
                 <| fun () ->
@@ -252,9 +258,74 @@ let tests =
                     let unresolved = { technology with Unresolved = true; Stray = [ "c2", "o0" ] }
 
                     for case in [ exact; unresolved ] do
-                        match Evaluation.plan (reader (graphOf case)) context condition with
-                        | Ok plan -> Expect.isEmpty (Evaluation.ignoredLinks plan) (sprintf "%A" case.Matching)
-                        | Error refused -> failtestf "The plan was refused: %A" refused ]
+                        Expect.equal (warned (graphOf case)) (Ok []) (sprintf "%A" case.Matching) ]
+
+          testList
+              "A cycle among the members is refused only where the condition walks it (OB-KDR-007, second addendum of 2026-12-06)"
+              [ testCase "a hierarchical condition on a cyclic scheme is refused for every question"
+                <| fun () ->
+                    let refused = Cycle(scheme, skosTerm "broader", concept "c0")
+                    Expect.equal (refusal (graphOf cyclic)) (Some refused) "c0 is the first member on the cycle."
+
+                    for values in questions cyclic @ [ []; [ "c1"; "c2" ] ] do
+                        Expect.equal (outcome cyclic values) (Error refused) (sprintf "%A" values)
+
+                for matching in [ ByEquality; ByMembership ] do
+                    let exclusionsOnly = { cyclic with Matching = matching; Required = [] }
+
+                    testCase (sprintf "a condition with exclusions only, matched %A, on a cyclic scheme decides every row of the table that applies and warns of the cycle" matching)
+                    <| fun () ->
+                        Expect.equal (warned (graphOf exclusionsOnly)) (Ok [ cycleWarning ]) "The cycle, and nothing else."
+                        Expect.equal (outcome exclusionsOnly []) (Ok(U MissingCandidate)) "No candidate."
+                        Expect.equal (outcome exclusionsOnly [ "c1"; "c2" ]) (Ok(U SeveralCandidates)) "Two candidates."
+                        Expect.equal (outcome exclusionsOnly [ "o0" ]) (Ok(U OutsideScheme)) "Outside the scheme."
+                        Expect.equal (outcome exclusionsOnly [ "c3" ]) (Ok D) "The exclusion (L10)."
+
+                        for admitted in [ "c0"; "c1"; "c2" ] do
+                            Expect.equal (outcome exclusionsOnly [ admitted ]) (Ok P) (sprintf "%s is a member not excluded (L12), on the cycle or not." admitted)
+
+                        let negated = { exclusionsOnly with Negated = true }
+                        Expect.equal (warned (graphOf negated)) (Ok [ cycleWarning ]) "The negated condition warns of the cycle too."
+                        Expect.equal (outcome negated [ "c3" ]) (Ok P) "The exclusion, negated (L16)."
+                        Expect.equal (outcome negated [ "c1" ]) (Ok D) "A member not excluded, negated (L16)."
+                        Expect.equal (outcome negated [ "o0" ]) (Ok(U OutsideScheme)) "Undetermined keeps its reason (L16)."
+
+                        let unresolved = { exclusionsOnly with Unresolved = true }
+                        Expect.equal (warned (graphOf unresolved)) (Ok []) "No scheme was read, so no cycle is known."
+                        Expect.equal (outcome unresolved [ "c1" ]) (Ok(U NoApplicableBinding)) "No binding applies (L12)."
+
+                    testCase (sprintf "membership of the scheme is unaffected by a cycle, matched %A" matching)
+                    <| fun () ->
+                        let acyclic = { exclusionsOnly with Links = technology.Links }
+
+                        for values in questions exclusionsOnly @ [ []; [ "c1"; "c2" ] ] do
+                            Expect.equal (evaluateCase exclusionsOnly values) (evaluateCase acyclic values) (sprintf "%A decides as without the cycle, evidence included." values)
+
+                testCase "a cycle of one link is warned of under a match by equality"
+                <| fun () ->
+                    let facts = fact (concept "c2") (skosTerm "broader") (concept "c2") :: graphOf { technology with Matching = ByEquality; Required = [] }
+                    Expect.equal (warned facts) (Ok [ CycleAmongMembers(scheme, skosTerm "broader", concept "c2") ]) "c2 above itself."
+
+                testCase "an exact condition with a required concept reads no scheme, so a cycle in it is neither refused nor warned of"
+                <| fun () ->
+                    let exact = { cyclic with Matching = ByEquality }
+                    Expect.equal (warned (graphOf exact)) (Ok []) "No scheme was read."
+                    Expect.equal (outcome exact [ "c1" ]) (Ok P) "c1 is required, by equality."
+                    Expect.equal (outcome exact [ "c3" ]) (Ok D) "c3 is excluded (L10)."
+                    Expect.equal (outcome exact [ "c2" ]) (Ok D) "c2 is not the required concept."
+
+                testCase "a scheme with no cycle carries no cycle warning"
+                <| fun () ->
+                    for case in [ technology; { technology with Matching = ByEquality; Required = [] }; { technology with Matching = ByMembership; Required = [] } ] do
+                        Expect.equal (warned (graphOf case)) (Ok []) (sprintf "%A" case.Matching)
+
+                testCase "Match reads a warning from C#, one function for each case"
+                <| fun () ->
+                    let read (warning: Warning) =
+                        warning.Match(Func<_, _>(fun link -> "link " + string link.Subject), Func<_, _, _, _>(fun _ _ through -> "cycle " + string through))
+
+                    Expect.equal (read (IgnoredLink(fact (concept "c2") (skosTerm "broader") (concept "o0")))) ("link " + string (concept "c2")) ""
+                    Expect.equal (read cycleWarning) ("cycle " + string (concept "c0")) "" ]
 
           testList
               "Refusals"
@@ -321,12 +392,7 @@ let tests =
                 testCase "a negation that is not a boolean"
                 <| fun () ->
                     let value = Literal("yes", None, None)
-                    Expect.equal (refusal (fact condition (elgTerm "negated") value :: plain)) (Some(UnreadableValue(fact condition (elgTerm "negated") value))) ""
-
-                testCase "an exact condition with a required concept reads no scheme, so a cycle in it is not refused"
-                <| fun () ->
-                    let exact = { technology with Matching = ByEquality; Links = technology.Links @ [ "c0", "c3" ] }
-                    Expect.equal (outcome exact [ "c1" ]) (Ok P) "c1 is required, by equality." ]
+                    Expect.equal (refusal (fact condition (elgTerm "negated") value :: plain)) (Some(UnreadableValue(fact condition (elgTerm "negated") value))) "" ]
 
           testList
               "Binding resolution"

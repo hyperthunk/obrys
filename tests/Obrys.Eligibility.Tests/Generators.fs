@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Generators of schemes, conditions and candidates, with a shrinker of our own (OB-KDR-005, decision 3). A scheme is a tree, a diamond, flat, or a tree with additions beneath its concepts. Every link between members points from a later concept to an earlier one, so no generated scheme has a cycle among its members. Stray links with an end outside the scheme may close one through an outsider, which the plan ignores.
+/// Generators of schemes, conditions and candidates, with a shrinker of our own (OB-KDR-005, decision 3). A scheme is a tree, a diamond, flat, or a tree with additions beneath its concepts. Every link between members points from a later concept to an earlier one, and one case in five then has a link back from a member to itself or to a member beneath it, which closes a cycle among the members. Stray links with an end outside the scheme may close a cycle through an outsider, which the plan ignores.
 module Obrys.Eligibility.Tests.Generators
 
 open Expecto
@@ -104,9 +104,10 @@ let caseGen: Gen<Shape * Case> =
         let! candidates = Gen.listOfLength candidateCount (Gen.elements named)
         let! negated = Gen.frequency [ 4, Gen.constant false; 1, Gen.constant true ]
         let! unresolved = Gen.frequency [ 9, Gen.constant false; 1, Gen.constant true ]
+        let! cyclic = Gen.frequency [ 4, Gen.constant false; 1, Gen.constant true ]
+        let! lower = Gen.elements members
 
-        return
-            shape,
+        let acyclic =
             { Members = members
               Outsiders = outsiders
               Links = schemeLinks
@@ -119,6 +120,13 @@ let caseGen: Gen<Shape * Case> =
               Candidates = candidates
               Negated = negated
               Unresolved = unresolved }
+
+        if cyclic then
+            // A link from a concept at or above the member back down to it, so the member and each concept on the way lie on a cycle.
+            let! upper = Gen.elements (Set.toList (up acyclic lower))
+            return shape, { acyclic with Links = acyclic.Links @ [ upper, lower ] }
+        else
+            return shape, acyclic
     }
 
 let private without (index: int) (items: 'a list) : 'a list =

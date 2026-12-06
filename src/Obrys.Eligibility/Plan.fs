@@ -22,7 +22,9 @@ type internal SchemeRead =
       /// Whether any member has a link of the relation to another member (L14). An ignored link does not count.
       HasLinks: bool
       /// The links of the relation with one end a member and the other outside the members or not an IRI, which no decision reads, sorted.
-      Ignored: Fact list }
+      Ignored: Fact list
+      /// The first member, in sorted order, on a cycle of the links among the members, under a condition that does not walk them. A condition that walks them is refused instead (L9).
+      Cycle: Term option }
 
 type internal SchemeState =
     /// Exact or set membership with a required concept, which decides by equality alone.
@@ -172,8 +174,8 @@ module internal Planning =
                 else
                     Error(UnknownRelation(condition, relation)))
 
-    /// Reads the scheme's members and their links of the relation once. The walk stays among the members, so a link with an end outside them is ignored and listed, and a cycle among the members is refused. A cycle that passes through a concept outside the scheme is broken by the restriction and is not refused, as in LATTICE's plan module.
-    let private readScheme (reader: IGraphReader) (relation: Term) (scheme: Term) (resolution: Fact list) : Result<SchemeRead, Refusal> =
+    /// Reads the scheme's members and their links of the relation once. The walk stays among the members, so a link with an end outside them is ignored and listed. A cycle among the members is refused where the condition walks the relation (L9), and otherwise held for a warning, since a match by equality never follows a link (OB-KDR-007, addenda of 2026-12-06). A cycle that passes through a concept outside the scheme is broken by the restriction and is no cycle of the scheme, as in LATTICE's plan module.
+    let private readScheme (reader: IGraphReader) (walks: bool) (relation: Term) (scheme: Term) (resolution: Fact list) : Result<SchemeRead, Refusal> =
         let members = reader.Subjects(Names.inScheme, scheme) |> Set.ofList
         let ordered = Set.toList members
 
@@ -205,15 +207,16 @@ module internal Planning =
             |> List.tryFind (fun (concept, above) -> above |> List.exists (fun next -> Walk.reach step next |> Map.containsKey concept))
 
         match cyclic with
-        | Some(concept, _) -> Error(Cycle(scheme, relation, concept))
-        | None ->
+        | Some(concept, _) when walks -> Error(Cycle(scheme, relation, concept))
+        | _ ->
             Ok
                 { Scheme = scheme
                   Resolution = resolution
                   Members = members
                   Links = held
                   HasLinks = links |> List.exists (fun (_, above) -> not (List.isEmpty above))
-                  Ignored = leaving @ entering |> List.distinct |> List.sort }
+                  Ignored = leaving @ entering |> List.distinct |> List.sort
+                  Cycle = cyclic |> Option.map fst }
 
     let private strategy (reader: IGraphReader) (condition: Term) : Result<Strategy, Refusal> =
         one reader condition Names.matchStrategy
@@ -247,7 +250,7 @@ module internal Planning =
                 | _ -> Error(UnreadableValue source))
 
     /// The scheme a condition is matched against, which the decision table needs under hierarchical match and for a condition with exclusions only.
-    let private scheme (reader: IGraphReader) (context: ResolutionContext) (condition: Term) (relation: Term) : Result<SchemeState, Refusal> =
+    let private scheme (reader: IGraphReader) (context: ResolutionContext) (condition: Term) (walks: bool) (relation: Term) : Result<SchemeState, Refusal> =
         one reader condition Names.constrainedByContract
         |> Result.bind (fun contract ->
             match contract with
@@ -259,7 +262,7 @@ module internal Planning =
                 |> Result.bind (fun resolved ->
                     match resolved with
                     | None -> Ok(Unresolved named)
-                    | Some(scheme, chosen) -> readScheme reader relation scheme [ named; chosen ] |> Result.map Read))
+                    | Some(scheme, chosen) -> readScheme reader walks relation scheme [ named; chosen ] |> Result.map Read))
 
     /// Builds the plan for a condition, or the refusal that says why none was built.
     let build (reader: IGraphReader) (context: ResolutionContext) (condition: Term) : Result<Plan, Refusal> =
@@ -279,7 +282,7 @@ module internal Planning =
                         Ok Names.broader
 
                 let needed = strategy = Hierarchical || List.isEmpty required
-                let! read = if needed then scheme reader context condition relation else Ok NotNeeded
+                let! read = if needed then scheme reader context condition (strategy = Hierarchical) relation else Ok NotNeeded
                 let! negation = negation reader condition
 
                 return
