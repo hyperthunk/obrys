@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v vyd-hook >/dev/null 2>&1 && vyd-hook --client claude-code --ask 'vyd find' || echo '{}'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
