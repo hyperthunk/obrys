@@ -6,12 +6,14 @@ name = "obrys"
 visibility = "public"
 docs = "code:docs"
 facets = []
-domains = ["lifecycle", "tools", "python", "dotnet", "triple-stores", "rdf-modelling"]
-hook_clients = ["claude-code"]
+domains = ["lifecycle", "tools", "python", "dotnet", "fsharp", "triple-stores", "rdf-modelling"]
+hook_clients = ["claude-code", "copilot"]
+skill_targets = [".claude/skills"]
 
 # LATTICE's decisions, standards and ontology terms answer here at this commit. `vyd reads pin lattice <ref>` moves it, and a person records `vyd reads review lattice` once they have read what it may bring.
 [project.reads.lattice]
 commit = "ffaa4fcb1ee2d79f2d4d036b86ff139823c4904a"
+skills = ["architecture", "ontology-authoring"]
 
 [project.families]
 KDR = { pattern = 'OB-KDR-\d{3}', rule = "file", type = "decision", defined = "docs:architecture/decisions/*.md" }
@@ -28,6 +30,48 @@ SL = { pattern = '[A-Z]{2,5}-(?![QD]\d)\d+[a-z]?', defined = "docs:developer/IND
 [[project.extractors]]
 kind = "owl-terms"
 paths = ["code:ontology/**/*.ttl"]
+
+[project.skill_values]
+maintainer = "the maintainer"
+maintainer_first = "The maintainer"
+contract = "`AGENTS.md`"
+trunk = "main"
+plans = "docs/developer/plans"
+status = "docs/developer/status"
+sketches = "docs/developer/sketches"
+review = "docs/developer/review"
+validation = "docs/developer/validation"
+decisions = "docs/architecture/decisions"
+pending = "docs/developer/pending-design-decisions.md"
+debt = "docs/developer/technical-debt.md"
+index = "docs/developer/INDEX.md"
+ask = "vyd find"
+read = "vyd read"
+misses = "vyd misses --near"
+gap = "vyd gap"
+close = "vyd close"
+board = "vyd board"
+here = "vyd here"
+build_work = "vyd work build"
+check_work = "work"
+normalise = "vyd work normalise"
+normalise_apply = "vyd work normalise --apply"
+rename_apply = "vyd work rename --apply"
+refresh_index = "vyd build"
+check_identifiers = "vyd check identifiers"
+plan_first = "🔴 PLAN FIRST"
+ready_to_branch = "🟢 READY TO BRANCH"
+release_notice = "🔴 RELEASE TAGS REQUIRED"
+hooks_install = "no hooks yet, slice OB-2b"
+hooks_merge = "no hooks yet, slice OB-2b"
+check_all = "`dotnet restore --locked-mode`, `dotnet build -c Release --no-restore` and `dotnet test -c Release --no-build`"
+visibility = "public"
+production_text = "everything under `ontology/` (READMEs, the documents generated from them, shapes, examples and the comments in them) and accepted decision records"
+working_documents = "Sketches, plans, status records, review requests, Validation Packs, the developer index, commit messages and agent memory"
+deny_check = "no check yet, slice OB-2b"
+developer_guide = "https://github.com/hyperthunk/obrys/blob/main/README.md"
+getting_started = "https://github.com/hyperthunk/obrys/blob/main/README.md"
+other_authorities = "the .NET SDK and NuGet"
 
 [project.work]
 status = "docs:developer/status"
