@@ -11,6 +11,7 @@ open Obrys.Eligibility.Tests.ModelTests
 /// A small hierarchical case, with c0 at the top, c1 and c2 beneath it, c3 beneath c1. c1 is required and c3 excluded.
 let private technology: Case =
     { Members = [ "c0"; "c1"; "c2"; "c3" ]
+      TheirMembers = []
       Outsiders = [ "o0" ]
       Links = [ "c1", "c0"; "c2", "c0"; "c3", "c1" ]
       Stray = []
@@ -21,11 +22,13 @@ let private technology: Case =
       Excluded = [ "c3" ]
       Candidates = []
       Negated = false
-      Unresolved = false }
+      Resolution = plain
+      Defect = None }
 
 /// The sketch's clause, "an application runs on a relational database, and not on one whose vendor has ended support", over a small scheme of technology types. The relational database is required and the unsupported one excluded beneath it. The in-house relational database is the one concept the deployment adds, beneath one of ours. The message queue is a member joined to nothing, and the mainframe file a concept outside the scheme.
 let private clause: Case =
     { Members = [ "database"; "relational"; "unsupported"; "unsupported-v1"; "open"; "document"; "queue"; "in-house" ]
+      TheirMembers = []
       Outsiders = [ "mainframe" ]
       Links = [ "relational", "database"; "unsupported", "relational"; "unsupported-v1", "unsupported"; "open", "relational"; "document", "database"; "in-house", "open" ]
       Stray = []
@@ -36,7 +39,8 @@ let private clause: Case =
       Excluded = [ "unsupported" ]
       Candidates = []
       Negated = false
-      Unresolved = false }
+      Resolution = plain
+      Defect = None }
 
 /// The small scheme with a link from c0 back down to c3, which closes a cycle of c3, c1 and c0 among the members. c0 is the first of them by IRI.
 let private cyclic: Case = { technology with Links = technology.Links @ [ "c0", "c3" ] }
@@ -119,7 +123,7 @@ let tests =
                 testCase "a contract whose bindings do not apply, with no bound scheme, is NoApplicableBinding for every candidate (L9)"
                 <| fun () ->
                     for values in [ []; [ "c1" ]; [ "c3" ]; [ "o0" ]; [ "c1"; "c2" ] ] do
-                        Expect.equal (outcome { technology with Unresolved = true } values) (Ok(U NoApplicableBinding)) (sprintf "%A" values)
+                        Expect.equal (outcome { technology with Resolution = unresolved } values) (Ok(U NoApplicableBinding)) (sprintf "%A" values)
 
                 testCase "each reason has the IRI of LATTICE's diagnostic"
                 <| fun () ->
@@ -255,7 +259,7 @@ let tests =
                 testCase "a plan that reads no scheme lists no link"
                 <| fun () ->
                     let exact = { technology with Matching = ByEquality; Stray = [ "c2", "o0" ] }
-                    let unresolved = { technology with Unresolved = true; Stray = [ "c2", "o0" ] }
+                    let unresolved = { technology with Resolution = unresolved; Stray = [ "c2", "o0" ] }
 
                     for case in [ exact; unresolved ] do
                         Expect.equal (warned (graphOf case)) (Ok []) (sprintf "%A" case.Matching) ]
@@ -290,7 +294,7 @@ let tests =
                         Expect.equal (outcome negated [ "c1" ]) (Ok D) "A member not excluded, negated (L16)."
                         Expect.equal (outcome negated [ "o0" ]) (Ok(U OutsideScheme)) "Undetermined keeps its reason (L16)."
 
-                        let unresolved = { exclusionsOnly with Unresolved = true }
+                        let unresolved = { exclusionsOnly with Resolution = unresolved }
                         Expect.equal (warned (graphOf unresolved)) (Ok []) "No scheme was read, so no cycle is known."
                         Expect.equal (outcome unresolved [ "c1" ]) (Ok(U NoApplicableBinding)) "No binding applies (L12)."
 
