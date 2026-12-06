@@ -13,6 +13,7 @@
     <Compile Include="OptionExtensionsTests.fs" />
     <Compile Include="NullabilityTests.fs" />
     <Compile Include="PackageTests.fs" />
+    <Compile Include="EligibilityPlanTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />

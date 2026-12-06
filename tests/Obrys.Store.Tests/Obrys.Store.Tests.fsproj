@@ -26,6 +26,7 @@
     <Compile Include="CopyingReader.fs" />
     <Compile Include="EligibilityReaderTests.fs" />
     <Compile Include="ConcurrencyTests.fs" />
+    <Compile Include="SurfaceTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />
