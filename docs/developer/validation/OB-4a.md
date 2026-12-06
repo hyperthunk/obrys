@@ -276,3 +276,118 @@ Linux x64, .NET SDK 10.0.404, by an agent in autonomous mode, each result read i
 In `Obrys.Eligibility.Tests` ten came: four for exclusions only on a cyclic scheme, two matchings each, the hierarchical refusal, the cycle of one link, no cycle warning without a cycle, the cycle through an outsider under exact match, the model's member of a cycle, and `Match` on a warning. The example of an exact condition with a required concept moved into the list of the cycle and asserts more. The cycle law and the warnings property replace their earlier forms.
 
 Not shown: Windows and the workflow, which run after the push, and agreement with LATTICE's compiled query, which is OB-4b. `vyd` still answers nothing of ours here, since this repository's `vyvid.toml` is not trusted on this machine.
+
+## Addendum, 2026-12-06: generators over a sized domain
+
+The maintainer found the property tests' domain too small. A scheme had 1 to 7 members in one of four named shapes, with 1 to 3 concepts added beneath them, at most 2 outsiders, 2 required and 2 excluded concepts, a back link in one case of five and 300 cases a property and no use of FsCheck's size. The model and the laws were checked against small hierarchies alone. Nothing under `src/` changed.
+
+### What changed in the tests
+
+- **Size.** The member count comes from FsCheck's size, log-uniform up to ten times the size, with a quarter of cases in the top half and a few empty schemes. At size 100 it is 500 to 1,000.
+- **Two tiers, both in the ordinary run.** Each property runs 200 cases with the size growing to 40 (up to 400 members) and 16 cases at size 100 (500 to 1,000 members). `OBRYS_PROPERTY_SCALE`, a whole number, multiplies both counts for a scheduled run (OB-KDR-005).
+- **Links.** A random DAG over a shuffled order, split into one to many components. Each member takes a number of parents from a distribution with a long tail (none, sparse, tree-like, several, dense up to 30), chosen uniformly among the members before it, from the few just before it (long chains) or from the first few (wide, shallow fans), and some members are roots. One case in four then gains back links, any number, that close cycles of any length through a member, links to itself, or links between any two members.
+- **Outside the scheme.** Outsiders in proportion to the scheme, stray links in both directions and between outsiders in any number, routes from a member through one to four outsiders to a member, routes that close a cycle through outsiders, and noise of the other relation between any two concepts, cycles included.
+- **Conditions and candidates.** Any number of required and excluded concepts, drawn from members and outsiders and related to the ones already named as the same, a parent, a child, above or beneath, every strategy, negation, and none, one or several candidates leaning toward named concepts, their neighbours, ends of back links and ends of stray links.
+- **Contracts.** A plain fallback, an unresolvable contract, or up to nine bindings with scopes from a pool of four, periods, closures, instants written in four zones, a fallback to our scheme, to theirs or none, and a context of a day and scopes. Their scheme's members are some of ours. One case in eleven carries a defect the plan refuses: no strategy, an unsupported one, two, another wildcard policy, an undeclared relation, no contract, an unreadable negation or a time with no zone.
+- **The model.** It resolves the contract (Vocabulary README, 5.1), gives each refusal in the order the plan reads a condition, reads the relation the plan reads, which is `skos:broader` for a match by equality whatever relation the case names, finds what lies above a concept by a frontier that grows a set, memoised per concept, and finds cycles as strongly connected components by Kosaraju's two passes. It shares no code with the evaluator. Five tests check it on hand-written cases, a chain of a thousand members among them.
+- **Questions.** A case of more than 64 concepts is asked its candidates, the named concepts, their neighbours, the ends of stray links, members on a cycle and an even sample of about 40 members and 8 outsiders. A smaller case is asked about every concept, as before. Each property builds one plan per graph and decides every question with it.
+- **Shapes** are only labels computed from the case (`Classes`): size band, flat, forest, DAG with several parents, cyclic with one or several cyclic components, depth band, a route through outsiders, several linked components, strategy, negation and bindings. Every property classifies its cases with them.
+- **The shrinker** keeps its order (candidates, concepts, links, the rest) and in each group first drops a half, a quarter, an eighth or a sixteenth of the members, a whole component, every outsider, every noise or stray link, or a run of links, before single removals. The pair arbitraries of the permutation, cycle and unrelated-component laws now shrink as well, through the same shrinker.
+- **Laws** generate their precondition (`Wanted`) and check it again in their body, so a case the shrinker makes that no longer meets it passes. Two laws are new. A component unrelated to the candidate and the condition changes no decision, evidence included, and links of the other relation and links with an end outside the scheme change no decision, evidence included. The evidence property now also requires every link a warning names to be in the graph.
+- **`GeneratorTests.fs`** samples both tiers with fixed seeds and asserts the distribution below, that the large tier lies in 500 to 1,000 and the ordinary one at most 400, that a sample repeats with its seed, and that four faults of the model's own shrink from a case of 500 or more members to 3 to 8 concepts.
+
+### The measured distribution
+
+2,600 cases, 60 at each size from 1 to 40 and 200 at size 100, each size with its own seed. Each count is the number of cases carrying the label. Decisions, reasons and refusals are the model's, for the case's candidates and for up to twelve concepts offered alone. The test asserts a floor for each, from 3 for a refusal to 200 for a strategy.
+
+| Label | Cases | Label | Cases |
+|---|---|---|---|
+| members 0-1 | 211 | flat | 434 |
+| members 2-7 | 596 | forest | 685 |
+| members 8-31 | 541 | DAG with several parents | 895 |
+| members 32-127 | 614 | cyclic, one cyclic component | 376 |
+| members 128-499 | 438 | cyclic, several cyclic components | 210 |
+| members 500-1000 | 200 | several linked components | 1,197 |
+| depth 0 | 532 | a route through outsiders | 835 |
+| depth 1-2 | 866 | stray links | 1,178 |
+| depth 3-9 | 814 | noise | 1,610 |
+| depth 10-49 | 355 | negated | 540 |
+| depth 50 or more | 33 | bindings | 1,088 |
+| strategy ExactMatch | 727 | resolved by a binding or the fallback | 259 |
+| strategy SetMembership | 368 | resolved to their scheme | 127 |
+| strategy HierarchicalMatch | 1,505 | unresolved | 285 |
+| Permitted | 1,378 | Denied | 1,600 |
+| Undetermined MissingCandidate | 171 | Undetermined SeveralCandidates | 299 |
+| Undetermined OutsideScheme | 719 | Undetermined AboveExclusion | 92 |
+| Undetermined NoHierarchy | 91 | Undetermined NoApplicableBinding | 259 |
+| refusal Cycle | 252 | refusal ConflictingBindings | 34 |
+| refusal NoConcepts | 24 | refusal NoContract | 17 |
+| refusal NoMatchStrategy | 26 | refusal NoScheme | 16 |
+| refusal SeveralValues | 31 | refusal UnknownRelation | 9 |
+| refusal UnreadableValue | 26 | refusal UnsupportedStrategy | 29 |
+| refusal UnsupportedWildcard | 26 | | |
+
+Before, every scheme had 1 to 10 concepts in the scheme, depth at most 9, one fixed binding, no defect and no second scheme, and the refusals reachable were the cycle alone.
+
+### Filters
+
+Before, eleven law properties filtered the generated cases. Measured over 10,000 cases of the old generator, which ignored the size:
+
+| Law | Cases kept before | Cases meeting the precondition now |
+|---|---|---|
+| adding beneath a required concept | 48.7% | 100% |
+| adding beneath an excluded concept | 47.9% | 100%, hierarchical only |
+| removal never moves to Permitted | 72.5% | 100% |
+| the cycle law | 44.5%, by `Gen.filter` | 100% |
+| L9 | 38.0% | 100% |
+| L10 | 67.0% | 95.2% |
+| L11 | 22.1% | 100% |
+| L12 | 15.9% | 100% |
+| L14 | 11.3% | 100% |
+| L16 | 72.5% | 100% |
+| an unrelated component, new | | 100% |
+| links not read, new | | 100% |
+
+"Now" is measured over 1,000 cases at the ordinary tier's sizes. L10 keeps 95.2% since a generated contract with bindings may resolve to no scheme. A precondition met is not the law's consequent exercised. L11's consequent, a candidate strictly above an exclusion, arises in 24.7% of its cases, and adding beneath an excluded concept finds a member above the exclusion in 50.9%. The one filter left in a generator is on a contract alone, which keeps the 93.1% of generated contracts that resolve without a refusal, for properties that need the plan to build. Over every case, 19.8% are refused, and the model agreement checks each refusal.
+
+### Seeded faults
+
+Each was applied to `src/Obrys.Eligibility` in the worktree, the Eligibility test project was built and run, and the change was reverted. The sizes come from a temporary log of the arguments each property received and of each successful shrink, which was removed before the run below. A size is members, or members and outsiders where it has both.
+
+| # | Seeded fault | What failed | First failing case, large tier | Shrunk to |
+|---|---|---|---|---|
+| 19 | L11 ignored, a candidate strictly above an exclusion Permitted | 7 of 118, three examples, L11 and the model agreement in both tiers | 959 (L11), 814 and 109 (agreement) | 2 members, in 18 and 19 shrinks, 0.2 s and 0.1 s |
+| 20 | the walk not restricted to members, following links through outsiders | 26 of 118, four examples and the laws and model properties in one or both tiers | 665 and 1 (L9) to 981 and 85 (L12) | 1 to 10 members and 0 to 4 outsiders, in 12 to 247 shrinks, the longest 38.5 s |
+| 21 | the cycle refusal dropped | 11 of 118, and 10 in a second run once the cycle law could shrink | 964 and 467 (the cycle law), 577 and 151 (agreement) | 2 or 3 members, in 19 to 24 shrinks, 0.5 s at most |
+| 22 | the walk stops after 64 concepts | 2 to 4 of 118 in 4 of 5 runs, the model agreement, the evidence property, L10 and L11, mostly in the ordinary tier | 975 (agreement), 605 (L11) | 65 or 66 members in the ordinary tier, the least the fault needs, in 27 s to 76 s. The large tier's shrinks stopped at 240 and 280 members, in 44 s and 73 s |
+
+Seed 22 is a fault only a larger domain reaches. The suite as it stood before this addendum passed with it in each of three runs. Seeds 19 and 20 were measured before the shrinker gained its eighths and sixteenths and the pair arbitraries their shrinkers. Seed 22 was measured once before the eighths and sixteenths, when its shrinks ended at 240 and 88 members after 117 s, and four times after.
+
+### Cost
+
+On 40 hierarchical schemes of 500 to 1,000 members and up to 5,789 links, a plan took 2.9 ms at the median and 1.6 s at most, deciding every question the case asks took 0.3 ms at the median and 24 ms at most, and the model's answers took 1.3 ms and 37 ms. The longest plans are the dense schemes, where the cycle check TD-06 describes walks from every member.
+
+### Run, 2026-12-06, the generators over a sized domain
+
+Linux x64, .NET SDK 10.0.404, four cores, by an agent in autonomous mode, each result read in full. The baseline before any change, `dotnet build --configuration Release` then `dotnet test --no-build --configuration Release`, built with 0 warnings and passed 848 tests, and the Eligibility test project ran 86 tests in 1.8 s.
+
+| Command | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Restored all twelve projects, no `NU19xx` report, and no lock file changed. |
+| `dotnet build --no-restore --configuration Release` | Build succeeded, 0 warnings, 0 errors. |
+| `dotnet test --no-build --configuration Release` | Passed. 880 tests, 0 failed, 0 skipped, in 22.1 s. |
+| `dotnet test --no-build -c Release --project tests/Obrys.Eligibility.Tests`, ten times | Passed in each of ten runs, 118 tests and 0 failed, in 19.3 s to 41.3 s of wall time, a median of 26.0 s. No run failed, so no seed is reported. |
+| the contract's `git grep` for the terms that must not be published | Printed nothing. |
+
+| Test project | Tests | Passed | Before |
+|---|---|---|---|
+| Obrys.Domain.Tests | 6 | 6 | 6 |
+| Obrys.Eligibility.Tests | 118 | 118 | 86 |
+| Obrys.Store.Tests | 733 | 733 | 733 |
+| Obrys.Application.Tests | 13 | 13 | 13 |
+| Obrys.Publication.Tests | 3 | 3 | 3 |
+| Obrys.Web.Tests | 7 | 7 | 7 |
+
+In `Obrys.Eligibility.Tests` thirty-two came. The eighteen properties each run in two tiers, two of them new laws, which adds twenty. The model has five tests on hand-written cases, and `GeneratorTests.fs` holds seven, the distribution, the tiers' bounds, a repeated sample and four shrinks.
+
+Not shown: Windows and the workflow, which run after the push, and agreement with LATTICE's compiled query, which is OB-4b. No scheduled run sets `OBRYS_PROPERTY_SCALE` yet. `vyd` still answers nothing of ours here, since this repository's `vyvid.toml` is not trusted on this machine.
