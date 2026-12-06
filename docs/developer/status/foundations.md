@@ -34,7 +34,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-3i | the vocabularies we ship copied into the web application's static content at build, and loaded as the first entries of a deployment's log | planned | OB-3c, OB-4b |
 | OB-3j | the review of a release's changed vocabulary a deployment already holds, applied as a log entry on a person's word | planned | OB-3i, OB-4b |
 | OB-3k | the log over SQL Server, for Azure SQL, in a project of its own | planned | OB-3c, the SQL Server package decided |
-| OB-3l | sized generators, shrinkers and a check of their distribution for the store's tests (TD-13) | planned | OB-3b |
+| OB-3l | sized generators, shrinkers and a check of their distribution for the store's tests (TD-13) | building 2026-12-06 | OB-3b |
 | OB-4a | the plan and the evaluator in `Obrys.Eligibility`, with their model and laws | built 2026-12-05 |  |
 | OB-4b | the two modules, the vocabulary, the twenty assets and the oracle | planned | OB-3, OB-4a |
 | OB-4c | evidence bindings | planned | OB-4b |
