@@ -24,7 +24,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-2c | skills composed by Вивід from the domains and carried from LATTICE, by the maintainer from a runbook | planned |  |
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
 | OB-3a | the store on dotNetRDF, with a function of our own in place of one faulty built-in, and a check that refuses what is left | built 2026-12-05 |  |
-| OB-3b | whether the in-memory graph is safe with a writer beside readers | planned | OB-3a |
+| OB-3b | whether the in-memory graph is safe with a writer beside readers | building 2026-12-06 | OB-3a |
 | OB-4a | the plan and the evaluator in `Obrys.Eligibility`, with their model and laws | built 2026-12-05 |  |
 | OB-4b | the two modules, the vocabulary, the twenty assets and the oracle | planned | OB-3, OB-4a |
 | OB-4c | evidence bindings | planned | OB-4b |
@@ -46,3 +46,4 @@ The repository's first layout is written: the working agreement, the licences, t
 - 2026-12-05: OB-4a built. `Obrys.Eligibility` holds the decision, the reader, the plan and the evaluator for concept conditions, with FSharp.Core alone, and `Obrys.Store` implements the reader over a snapshot of its dataset. The evaluator agrees with a model on generated cases, and the laws hold, two of the sketch's in a narrowed form. The [Validation Pack](../validation/OB-4a.md) has the results, LATTICE's disagreements and the questions, and says that the workflow's result on Windows is not yet recorded. TD-05 to TD-08 raised.
 - 2026-12-06: the maintainer's five answers on OB-4a applied. The plan ignores a link of the walked relation with an end outside the scheme's members and lists it as a warning, read by `Evaluation.ignoredLinks`, as LATTICE's plan module and reference evaluator do, recorded as an addendum to OB-KDR-007, and the refusal `LinkLeavesScheme` is removed. The OB-4 sketch's table of assets and its laws now say what the evaluator decides, and T5 of the threat model names the evaluator. 832 tests pass, 76 of them in `Obrys.Eligibility.Tests`, recorded in the [Validation Pack](../validation/OB-4a.md). TD-09 and TD-10 raised.
 - 2026-12-06: OB-KDR-008 proposed from the storage sketch, whose questions the maintainer answered on 2026-12-05 and 2026-12-06. The log of changes in a relational database is the authority and the in-memory graph is rebuilt from it. Slices OB-3c to OB-3i proposed in the plan and not yet on this board.
+- 2026-12-06: OB-3b marked building.
