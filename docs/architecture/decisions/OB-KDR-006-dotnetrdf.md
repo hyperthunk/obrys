@@ -138,9 +138,9 @@ The last is what decision 5 takes. It is a change to the text, made only where t
 
 Accepted by the maintainer, 2026-12-05, with [OB-KDR-007](OB-KDR-007-eligibility-evaluated-at-run-time.md), which replaces decision 2. The engine holds the graph, answers the store's own reads and runs LATTICE's compiled SPARQL as the oracle in tests. It does not decide eligibility in a deployment. The entry point parses SPARQL 1.1 and not the engine's extended syntax, so `CALL` and `LET` are parse failures, and the function's IRI is the one OB-KDR-002's addendum states.
 
-## Addendum, 2026-12-06: a write excludes readers, Proposed
+## Addendum, 2026-12-06: a write excludes readers
 
-Proposed, 2026-12-06, from OB-3b and the [writer beside readers spike](../../../spikes/writer-beside-readers/README.md). Not accepted. It narrows the last consequence above for the graph in memory, and leaves persistence to [OB-KDR-008](OB-KDR-008-storage-log-of-changes.md).
+Accepted by the maintainer, 2026-12-06, as a constraint for the time being, from OB-3b and the [writer beside readers spike](../../../spikes/writer-beside-readers/README.md). What it costs a deployment on one node is not measured, and BL-07 asks for that benchmark before the rule is treated as settled. It narrows the last consequence above for the graph in memory, and leaves persistence to [OB-KDR-008](OB-KDR-008-storage-log-of-changes.md).
 
 **The rule.** On one dataset, a write excludes every reader and every other write, and readers run together. A write is an update through `runUpdate` with its flush, or a merge through `addTriples` or `loadTurtle`. A read is `runQuery`, `quads`, or the eligibility reader's snapshot, which reads through `quads`. A result already given is a value of our own types and is not changed by a later write.
 
