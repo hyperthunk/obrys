@@ -206,25 +206,11 @@ let private answer (dataset: Dataset) (text: string) : Result<string list, Failu
 
 // ---------------------------------------------------------------------------------------------- a result already given
 
-let private placed: Arbitrary<(string option * Triple) list> =
-    let term = Gen.elements [ "a"; "b"; "c" ] |> Gen.map iri
-    let graph = Gen.elements [ None; Some(ns + "g1") ]
-
-    gen {
-        let! subject = term
-        let! predicate = Gen.elements [ "p"; "q" ] |> Gen.map iri
-        let! object = Gen.oneof [ term; Gen.elements [ "x"; "y" ] |> Gen.map (fun text -> Literal(text, None, None)) ]
-        return { Subject = subject; Predicate = predicate; Object = object }
-    }
-    |> Gen.zip graph
-    |> Gen.listOf
-    |> Arb.fromGen
-
-let private datasetOf (triples: (string option * Triple) list) : Dataset =
+let private datasetOf (quads: Quad list) : Dataset =
     let dataset = Dataset.Create()
 
-    for graph, group in triples |> List.groupBy fst do
-        ok "the generated triples" (addTriples dataset graph (group |> List.map snd))
+    for graph, group in quads |> List.groupBy (fun quad -> quad.Graph) do
+        ok "the generated triples" (addTriples dataset graph (group |> List.map (fun quad -> quad.Triple)))
 
     dataset
 
@@ -443,16 +429,16 @@ let private runPlansBesideFlips () : string list * int * int =
 let tests =
     testList
         "Entry points called together"
-        [ testPropertyWithConfig enginePropertyConfig "a query's result is not changed by a later write"
-          <| Prop.forAll placed (fun triples ->
-              let dataset = datasetOf triples
+        [ testTiers "a query's result is not changed by a later write" Datasets.datasetArb (fun quads ->
+              let dataset = datasetOf quads
               let given = runQuery dataset "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" |> ok "the query"
               let before = formatResult given
               laterWrite dataset
               let again = runQuery dataset "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" |> ok "the query"
 
               ((formatResult given = before) |> Prop.label "the result given is unchanged")
-              .&. ((formatResult again = [ "o=<" + ns + "later>, p=<" + ns + "p>, s=<" + ns + "later>" ]) |> Prop.label "a new query sees the write"))
+              .&. ((formatResult again = [ "o=<" + ns + "later>, p=<" + ns + "p>, s=<" + ns + "later>" ]) |> Prop.label "a new query sees the write")
+              |> Prop.classify true (Datasets.Classes.sizeBand quads))
 
           testCase "a write waits for a plan being built, which sees none of it"
           <| fun () ->
