@@ -550,8 +550,8 @@ let chainRuns (case: Case) : string list list =
     |> List.map (fun lowest -> climb lowest [ lowest ])
     |> List.sortByDescending List.length
 
-/// The shrinker removes candidates first, then concepts, then links, then the rest, so a failure is reported as a short case. In each group it first drops a large part at once, a half, a quarter, an eighth or a sixteenth of the members, a whole component, every outsider, every noise or stray link, half the links, and only then single items, so a failure on a scheme of a thousand members shrinks in tens of steps. Between the large drops and the single removals it contracts chains, a half of the middle of a run, then a quarter and on down to one member, joining the neighbours, so a failure that needs a long chain keeps the chain and loses its length (TD-12). A concept is not removed where that would leave a condition that named a concept with none.
-let shrinkCase (case: Case) : Case seq =
+/// The shrinker removes candidates first, then concepts, then links, then the rest, so a failure is reported as a short case. In each group it first drops a large part at once, a half, a quarter, an eighth or a sixteenth of the members, a whole component, every outsider, every noise or stray link, half the links, and only then single items, so a failure on a scheme of a thousand members shrinks in tens of steps. Between the large drops and the single removals it contracts chains, a half of the middle of a run, then a quarter and on down to one member, joining the neighbours, so a failure that needs a long chain keeps the chain and loses its length (TD-12). A concept is not removed where that would leave a condition that named a concept with none. With `contracting` false it leaves out the contraction, so a test can show what the contraction adds.
+let shrinkCaseWith (contracting: bool) (case: Case) : Case seq =
     let named (found: Case) = not (List.isEmpty found.Required && List.isEmpty found.Excluded)
     let keeps (smaller: Case) = named smaller || not (named case)
     let dropping (names: string list) = removeConcepts case (Set.ofList names)
@@ -596,14 +596,14 @@ let shrinkCase (case: Case) : Case seq =
             if keeps smaller then
                 yield smaller
 
-        for run in chainRuns case |> List.truncate 8 do
+        for run in (if contracting then chainRuns case |> List.truncate 8 else []) do
             let length = List.length run
             let counts = List.unfold (fun count -> if count >= 1 then Some(count, count / 2) else None) (max 1 (length / 2))
 
             for count in counts do
                 yield contractConcepts case (run |> List.skip ((length - count) / 2) |> List.truncate count |> Set.ofList)
 
-        for name in contractible case |> List.rev do
+        for name in (if contracting then contractible case |> List.rev else []) do
             yield contractConcepts case (Set.singleton name)
 
         for name in case.Outsiders @ List.rev case.Members do
@@ -670,6 +670,9 @@ let shrinkCase (case: Case) : Case seq =
         if case.Negated then
             yield { case with Negated = false }
     }
+
+/// The shrinker, contracting chains.
+let shrinkCase (case: Case) : Case seq = shrinkCaseWith true case
 
 /// Cases that have what the wanted record asks for, shrunk by our own shrinker.
 let caseArbWhere (wanted: Wanted) : Arbitrary<Case> = Arb.fromGenShrink (caseWhere wanted, shrinkCase)

@@ -272,7 +272,7 @@ type private IndexReader(graphs: IGraph list) =
         | Ok term -> term
         | Error reason -> raise (Unrepresentable reason)
 
-    // Each graph's lookup is copied into a list at once, since the engine returns the live set of its index. A triple is kept only where its terms equal the ones asked for, so the answer is the one our own terms give, whatever wider equality the engine's index uses, for example a language tag in another case. Each term is then given once and sorted, so an answer depends on the graph and never on the order of the engine's sets.
+    // Each graph's lookup is copied into a list at once, since the engine returns the live set of its index. A triple is kept only where its terms equal the ones asked for, so the answer is the one our own terms give, whatever wider equality the engine's index uses, for example a language tag in another case. Each term is then given once and sorted, so an answer depends on the graph and never on the order of the engine's sets. Giving each term once is not tested on its own, since no caller can observe a duplicate and a test of it would need a door to the reader that the surface forbids.
     let find (first: Term) (second: Term) (lookup: IGraph -> INode -> INode -> seq<VDS.RDF.Triple>) (matches: Triple -> bool) (pick: Triple -> Term) : Obrys.Eligibility.Term list =
         match toNode first, toNode second with
         | Some one, Some other ->
