@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: MPL-2.0
+name: scheduled-properties
+
+# The larger property run of OB-KDR-005. Every property's case count is multiplied by the scale, read as OBRYS_PROPERTY_SCALE by the test generators.
+#
+# It runs weekly, on Mondays at 03:17 UTC, a minute that is not on the hour so that it does not queue with the hosted runners' busiest start times.
+#
+# If the weekly run passes 15 minutes, we lower the scale or split the tiers. Properties are not time-boxed, since a case count that depends on the machine makes a failure hard to repeat. The job's timeout is a stop for a fault and never a budget the tests adapt to.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: "Multiplier on every property's case count, a whole number from 1 to 100"
+        required: false
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-properties-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  properties:
+    name: properties at scale
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Validate the scale
+        env:
+          INPUT_SCALE: ${{ inputs.scale }}
+        run: |
+          scale="${INPUT_SCALE:-10}"
+          case "$scale" in
+            ''|*[!0-9]*) echo "scale must be a whole number from 1 to 100" >&2; exit 1 ;;
+          esac
+          if [ "${#scale}" -gt 3 ] || [ "$((10#$scale))" -lt 1 ] || [ "$((10#$scale))" -gt 100 ]; then
+            echo "scale must be a whole number from 1 to 100" >&2
+            exit 1
+          fi
+          echo "OBRYS_PROPERTY_SCALE=$((10#$scale))" >> "$GITHUB_ENV"
+      - name: Restore in locked mode
+        run: dotnet restore --locked-mode
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+      - name: Test
+        run: |
+          start=$(date +%s)
+          status=0
+          dotnet test --no-build --configuration Release || status=$?
+          seconds=$(( $(date +%s) - start ))
+          {
+            echo "### Property run"
+            echo ""
+            echo "| Scale | Test step duration |"
+            echo "|---|---|"
+            echo "| $OBRYS_PROPERTY_SCALE | $((seconds / 60)) min $((seconds % 60)) s |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
