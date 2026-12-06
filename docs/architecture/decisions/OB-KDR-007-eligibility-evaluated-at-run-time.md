@@ -39,7 +39,7 @@ A probe of 2026-12-05 ran the nested decision expression of LATTICE's compiled q
 - OB-KDR-004's "no compiler is ported to .NET" holds for the compilers, and no longer means that nothing of LATTICE's semantics is written in .NET. OB-KDR-006's decision 2 is replaced by decisions 3 and 6.
 - The engine's path defects do not reach a decision. They can still reach the oracle, so a difference between the evaluator and the oracle is read against the recorded defects before either is called wrong.
 - A vocabulary loaded in a deployment never passes through LATTICE's compiler, so the plan's checks of decision 2 are the only ones it meets.
-- The evaluator reads a consistent view of the graph, the union where data lies in several graphs, and takes a snapshot before a change. These rules are tested. *Since 2026-12-06 no snapshot is taken: the store builds a plan from the engine's own indexes with every write held off until the plan is built, by OB-KDR-006's addendum of that date, and a decision is then made from the plan alone.*
+- The evaluator reads a consistent view of the graph, the union where data lies in several graphs, and takes a snapshot before a change. These rules are tested. *Since 2026-12-06 no snapshot is taken: the store builds a plan from the engine's own indexes with every write held off until the plan is built, by OB-KDR-006's addendum of that date, and a decision is then made from the plan alone. The plan is built by the store's `eligibilityPlan`, and no caller holds a reader of the graph.*
 - The first vertical slice is cut again around the plan and the evaluator.
 
 ## Alternatives considered

@@ -23,12 +23,19 @@ let decisions (case: Case) (asked: string list list) : (string list * Result<Dec
     asked |> List.map (fun values -> values, built |> Result.map (fun plan -> Evaluation.decide plan (candidateFacts values)))
 
 /// Every question a case poses, with the model's answer and the evaluator's.
-let private answers (case: Case) : (string list * Result<Outcome, Refusal> * Result<Outcome, Refusal>) list =
+let private answers (case: Case) : (string list * Result<Outcome, Refusal list> * Result<Outcome, Refusal>) list =
     let analysis = analyse case
     decisions case (questions case) |> List.map (fun (values, found) -> values, answerWith analysis values, found |> Result.map outcomeOf)
 
+/// Whether the evaluator's answer is the model's, a refusal agreeing where it is one of those that apply.
+let private agreesOn (expected: Result<Outcome, Refusal list>) (found: Result<Outcome, Refusal>) : bool =
+    match expected, found with
+    | Ok outcome, Ok decided -> outcome = decided
+    | Error refusals, Error refused -> List.contains refused refusals
+    | _ -> false
+
 let private agrees (case: Case) : bool =
-    answers case |> List.forall (fun (_, expected, found) -> found = expected)
+    answers case |> List.forall (fun (_, expected, found) -> agreesOn expected found)
 
 /// The hand-written case of the examples, with every field a generated case has.
 let private handWritten (members: string list) (links: (string * string) list) : Case =
@@ -55,7 +62,7 @@ let tests =
     testList
         "The evaluator against the model"
         [ testTiers "the evaluator agrees with the model on every question of every generated case" caseArb (fun case ->
-              let disagreements = answers case |> List.filter (fun (_, expected, found) -> found <> expected)
+              let disagreements = answers case |> List.filter (fun (_, expected, found) -> not (agreesOn expected found))
 
               List.isEmpty disagreements
               |> Prop.label (sprintf "%A" disagreements)
@@ -74,7 +81,7 @@ let tests =
 
                       match found with
                       | Ok decision -> decision.Evidence |> List.forall (fun evidence -> graph.Contains evidence || offered.Contains evidence)
-                      | Error refused -> Some refused = refusal case)
+                      | Error refused -> List.contains refused (refusals case))
 
               let warned =
                   match planCase case with
@@ -89,7 +96,7 @@ let tests =
                   match found with
                   | Ok(Undetermined(MissingCandidate, evidence)) -> evidence |> List.forall (fun named -> named.Subject = condition)
                   | Ok decision -> candidateFacts values |> List.forall (fun offered -> List.contains offered decision.Evidence)
-                  | Error refused -> Some refused = refusal case)
+                  | Error refused -> List.contains refused (refusals case))
               |> Prop.ofTestable)
 
           testTiers "the plan warns of a cycle among the members under a condition that does not walk, and of every link of its relation with one end in the scheme and the other outside it, and of nothing else" caseArb (fun case ->
@@ -98,7 +105,7 @@ let tests =
               let warned =
                   match planCase case, refusal case with
                   | Ok plan, None -> Evaluation.warnings plan = expected |> Prop.label (sprintf "%A" (Evaluation.warnings plan))
-                  | Error refused, expectedRefusal -> Some refused = expectedRefusal |> Prop.label (sprintf "%A" refused)
+                  | Error refused, _ -> List.contains refused (refusals case) |> Prop.label (sprintf "%A" refused)
                   | Ok plan, Some refused -> false |> Prop.label (sprintf "built %A where %A was expected" (Evaluation.warnings plan) refused)
 
               warned
@@ -205,15 +212,19 @@ let tests =
 
                     Expect.isTrue (agrees case) "The evaluator and the model disagree."
 
-                testCase "the model's refusals in the order the plan reads a condition"
+                testCase "the model's refusals for a condition with several defects, in no order"
                 <| fun () ->
                     let base' = { handWritten [ "c0"; "c1" ] [ "c1", "c0"; "c0", "c1" ] with Required = [ "c0" ] }
-                    Expect.equal (refusal base') (Some(Cycle(scheme, skosTerm "broader", concept "c0"))) "A cycle."
-                    Expect.equal (refusal { base' with Defect = Some UnreadableNegation }) (Some(Cycle(scheme, skosTerm "broader", concept "c0"))) "The cycle is read before the negation."
-                    Expect.equal (refusal { base' with Defect = Some OtherWildcard }) (Some(UnsupportedWildcard(condition, elgTerm "SingleDimensionWildcard"))) "The wildcard before the scheme."
-                    Expect.equal (refusal { base' with Required = []; Defect = Some OtherWildcard }) (Some(UnsupportedWildcard(condition, elgTerm "SingleDimensionWildcard"))) "The wildcard before the concepts."
-                    Expect.equal (refusal { base' with Required = [] }) (Some(NoConcepts condition)) "No concept."
-                    Expect.equal (refusal { base' with Matching = ByEquality }) None "A condition that does not walk is not refused for a cycle."
+                    let cycle = Cycle(scheme, skosTerm "broader", concept "c0")
+                    let wildcard = UnsupportedWildcard(condition, elgTerm "SingleDimensionWildcard")
+                    let inAnyOrder (case: Case) = refusals case |> Set.ofList
+                    Expect.equal (inAnyOrder base') (set [ cycle ]) "A cycle."
+                    Expect.equal (inAnyOrder { base' with Defect = Some UnreadableNegation }) (set [ cycle; UnreadableValue(fact condition (elgTerm "negated") (Literal("yes", None, None))) ]) "A cycle and the negation."
+                    Expect.equal (inAnyOrder { base' with Defect = Some OtherWildcard }) (set [ cycle; wildcard ]) "A cycle and the wildcard."
+                    Expect.equal (inAnyOrder { base' with Required = []; Defect = Some OtherWildcard }) (set [ cycle; wildcard; NoConcepts condition ]) "A cycle, the wildcard and no concept."
+                    Expect.equal (inAnyOrder { base' with Required = [] }) (set [ cycle; NoConcepts condition ]) "A cycle and no concept."
+                    Expect.equal (inAnyOrder { base' with Defect = Some OtherStrategy }) (set [ UnsupportedStrategy(condition, elgTerm "IntervalContainment") ]) "A cycle is read only under the strategy that walks."
+                    Expect.equal (inAnyOrder { base' with Matching = ByEquality }) Set.empty "A condition that does not walk is not refused for a cycle."
 
                     for case in [ base'; { base' with Defect = Some UnreadableNegation }; { base' with Defect = Some OtherWildcard }; { base' with Required = [] } ] do
                         Expect.isTrue (agrees case) (sprintf "%A" case.Defect) ] ]

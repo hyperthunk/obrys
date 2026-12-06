@@ -391,3 +391,66 @@ Linux x64, .NET SDK 10.0.404, four cores, by an agent in autonomous mode, each r
 In `Obrys.Eligibility.Tests` thirty-two came. The eighteen properties each run in two tiers, two of them new laws, which adds twenty. The model has five tests on hand-written cases, and `GeneratorTests.fs` holds seven, the distribution, the tiers' bounds, a repeated sample and four shrinks.
 
 Not shown: Windows and the workflow, which run after the push, and agreement with LATTICE's compiled query, which is OB-4b. No scheduled run sets `OBRYS_PROPERTY_SCALE` yet. `vyd` still answers nothing of ours here, since this repository's `vyvid.toml` is not trusted on this machine.
+
+## Addendum, 2026-12-06: the cycle check, the shrinker and the order of refusals
+
+Decided by the maintainer on 2026-12-06. Linux x64, 4 cores, .NET SDK 10.0.404 on runtime 10.0.15, by an agent in autonomous mode, each result read in full. The commits are `a6bf095` for the cycle check, `9c24355` for the shrinker and `3666b96` for the order of refusals. The run of the whole suite is in the [OB-3b pack's addendum of the same day](OB-3b.md), 889 tests passed.
+
+### The cycle check, closing TD-06
+
+The plan finds the first member on a cycle, in sorted order, by one iterative pass of Tarjan's strongly connected components over the links among the members, where it walked from every member before. A member linked to itself is on a cycle, and so is every member of a component of more than one. The member reported is the one the walk reported. A new example plans and walks a chain of 100,000 members, and adds a link that makes a cycle of its middle 20,001 members, which is refused naming c050000.
+
+Measured by a one-off program, not committed, on 178 generated hierarchical schemes of 500 to 997 members and up to 7,745 links, drawn with seed 4242 at the large tier's size, the ones with no defect. Each plan ran once to warm up and three times timed, and the median of the three was kept. Both versions built 139 plans and refused 39 for a cycle, the same outcomes.
+
+| Version | Median over the schemes | Most |
+|---|---|---|
+| before, a walk from every member | 2.733 ms, 2.640 ms in a second run | 2,925.2 ms, 2,750.9 ms in a second run, at 992 members and 7,745 links |
+| after, one pass | 2.052 ms | 12.142 ms, on the same scheme |
+
+The check before is quadratic, so the chain of 100,000 was not run on it.
+
+| Seeded fault | What failed |
+|---|---|
+| a member linked to itself is not marked as on a cycle | 9 to 10 of 119 tests, among them "a cycle of one link", the cycle law in both tiers, agreement with the model, warnings and evidence |
+| the last member on a cycle is reported, not the first | 13 of 119, among them the chain of 100,000, "the model and the plan name the same member of a cycle", three cyclic examples, agreement with the model, evidence, candidates and warnings |
+
+### The shrinker, closing TD-12
+
+- The shrinker drops every member linked to no other at once, then everything but one of the eight largest components, before it drops one component at a time.
+- It contracts chains. A run of members, each unnamed with one link up and one down, is contracted by halves from its middle, for the eight longest runs, and then one such member at a time. Each link into a contracted member is joined to every member above it, so a cycle through it stays a cycle.
+- The model asks a large case about a sample of its members chosen by a stable hash of their names, where it took every so many members by position. A removal moved the positional sample, so a shrink lost the question that showed the failure, and a case stuck at 425 concepts.
+- `GeneratorTests` pins the seeded fault "the walk stops after 64 concepts", stated in the model's terms. The first failing case of a fixed sample at the large tier's size has 560 members and 151 outsiders, and must shrink to 65 or 66 concepts in at most 200 steps. It shrinks to 65 in 124 steps, in about 8 s.
+
+On the cases we found, the stable sample did the work and the contraction did not. With the contraction steps filtered out, the pinned case shrank to 65 concepts in 119 steps and 5.8 s, and a second case of 572 members shrank to 65 in 155 steps against 154 with them, 30.3 s against 40.6 s. The witnesses there are trees, with no long chain of unnamed members, so the contraction finds nothing to do. It is kept for a failure that rests on a long chain, which we have not yet generated.
+
+The fault applied to `Walk.fs` in the worktree, with the whole Eligibility project run three times before and three times after, then reverted. The example of a chain of 100,000 fails in each run, as it should. The other failures, each property's case shrunk and the time its test took:
+
+| Shrinker | Run | Property, tier | Concepts | Shrinks | Time |
+|---|---|---|---|---|---|
+| before | 1 | L10, large | 65 | 112 | 38.4 s |
+| before | 1 | L11, ordinary | 153 | 29 | 75.8 s |
+| before | 1 | agreement with the model, large | 290 | 29 | 70.2 s |
+| before | 2 | agreement with the model, ordinary | 65 | 66 | 50.2 s |
+| before | 2 | L11, ordinary | 65 | 91 | 60.3 s |
+| before | 3 | L10, large | 204 | 48 | 31.6 s |
+| after | 1 | L11, ordinary | 65 | 64 | 30.6 s |
+| after | 1 | L10, ordinary | 65 | 68 | 31.8 s |
+| after | 2 | agreement with the model, ordinary | 65 | 54 | 40.0 s |
+| after | 2 | L11, large | 158 | 110 | 99.5 s |
+| after | 3 | agreement with the model, large | 121 | 102 | 43.5 s |
+| after | 3 | agreement with the model, ordinary | 65 | 55 | 50.3 s |
+| after | 3 | L11, large | 123 | 101 | 82.1 s |
+
+Every case in the ordinary tier now reaches 65. In the large tier the properties' shrinks stopped at 121 to 158 concepts, against 204 and 290 before. The pinned test uses the same shrinker on the fault stated in the model's terms and reaches 65, and why the properties' shrinks stop earlier is not yet known.
+
+### The order of refusals
+
+The order in which the plan reads a condition is not part of its contract, so a condition with several defects is refused for one of them, unspecified. `Plan.fs` says so. The model gives the set of refusals that apply, and the evaluator agrees with it when it refuses for one of them. A case with one defect has one refusal, so agreement stays exact there. A refusal that rests on the strategy does not apply where the strategy cannot be read: the relation, a cycle, and the scheme unless the condition names no required concept. The example of the model's refusals now lists each set, and the distribution test labels a case with every refusal that applies. No seeded fault was run for this change. It widens what the tests accept, and a refusal outside the set, such as the last member of a cycle in the second fault of the cycle check, still fails agreement.
+
+| Test project | Tests | Passed | Before |
+|---|---|---|---|
+| Obrys.Eligibility.Tests | 120 | 120 | 118 |
+
+The two new tests are the chain of 100,000 and the pinned shrink. Five runs of the project after the last commit passed 120 of 120, in 24.3 s to 27.9 s.
+
+Not shown: Windows and the workflow, which run after the push. `vyd` still answers nothing of ours here, since this repository's `vyvid.toml` is not trusted on this machine.

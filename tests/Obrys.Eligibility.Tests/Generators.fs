@@ -494,7 +494,63 @@ let components (case: Case) : Set<string> list =
     |> snd
     |> List.sortByDescending Set.count
 
-/// The shrinker removes candidates first, then concepts, then links, then the rest, so a failure is reported as a short case. In each group it first drops a large part at once, a half, a quarter, an eighth or a sixteenth of the members, a whole component, every outsider, every noise or stray link, half the links, and only then single items, so a failure on a scheme of a thousand members shrinks in tens of steps. A concept is not removed where that would leave a condition that named a concept with none.
+/// The case with these members contracted. Each leaves everything that names it, as `removeConcepts` has it, and each link of the walked relation into one of them is joined to every concept outside them that the links reach through them, so what lies above each concept that remains is unchanged. A cycle through them stays a cycle, a link to itself where it closed through them alone. Stray and noise links that touch them are dropped.
+let contractConcepts (case: Case) (names: Set<string>) : Case =
+    let upward = case.Links |> List.groupBy fst |> Map.ofList |> Map.map (fun _ links -> links |> List.map snd)
+
+    let beyond (start: string) : string list =
+        let rec spread (seen: Set<string>) (frontier: string list) (found: string list) =
+            match frontier with
+            | [] -> found
+            | next :: rest ->
+                let uppers = Map.tryFind next upward |> Option.defaultValue []
+                let inside = uppers |> List.filter (fun upper -> names.Contains upper && not (seen.Contains upper))
+                let outside = uppers |> List.filter (names.Contains >> not)
+                spread (Set.union seen (Set.ofList inside)) (inside @ rest) (outside @ found)
+
+        spread (Set.singleton start) [ start ] [] |> List.distinct
+
+    let joined =
+        case.Links
+        |> List.filter (fun (lower, upper) -> not (names.Contains lower) && names.Contains upper)
+        |> List.collect (fun (lower, upper) -> beyond upper |> List.map (fun top -> lower, top))
+
+    let removed = removeConcepts case names
+    { removed with Links = List.distinct (removed.Links @ joined) }
+
+/// The members the condition and the question name nowhere with a link of the walked relation to a member and one from a member, neither to itself, in the order of the members. Contracting one joins each concept beneath it to each above it.
+let contractible (case: Case) : string list =
+    let named = case.Required @ case.Excluded @ case.Candidates |> Set.ofList
+    let proper = case.Links |> List.filter (fun (lower, upper) -> lower <> upper)
+    let lowers = proper |> List.map fst |> Set.ofList
+    let uppers = proper |> List.map snd |> Set.ofList
+    case.Members |> List.filter (fun concept -> not (named.Contains concept) && lowers.Contains concept && uppers.Contains concept)
+
+/// The runs of a chain among our members, each a list of members from the lowest up, longest first. A member is in a run when the condition and the question name it nowhere and it has exactly one link of the walked relation to a member and exactly one from a member, neither to itself, so contracting it joins its neighbours and changes nothing else.
+let chainRuns (case: Case) : string list list =
+    let named = case.Required @ case.Excluded @ case.Candidates |> Set.ofList
+    let proper = case.Links |> List.filter (fun (lower, upper) -> lower <> upper)
+    let parents = proper |> List.groupBy fst |> Map.ofList |> Map.map (fun _ links -> links |> List.map snd)
+    let children = proper |> List.groupBy snd |> Map.ofList |> Map.map (fun _ links -> links |> List.map fst)
+    let one (table: Map<string, string list>) (concept: string) = match Map.tryFind concept table with Some [ single ] -> Some single | _ -> None
+
+    let interior =
+        case.Members
+        |> List.filter (fun concept -> not (named.Contains concept) && Option.isSome (one parents concept) && Option.isSome (one children concept))
+        |> Set.ofList
+
+    let rec climb (concept: string) (run: string list) =
+        match one parents concept with
+        | Some upper when interior.Contains upper && not (List.contains upper run) -> climb upper (upper :: run)
+        | _ -> List.rev run
+
+    interior
+    |> Set.toList
+    |> List.filter (fun concept -> one children concept |> Option.forall (interior.Contains >> not))
+    |> List.map (fun lowest -> climb lowest [ lowest ])
+    |> List.sortByDescending List.length
+
+/// The shrinker removes candidates first, then concepts, then links, then the rest, so a failure is reported as a short case. In each group it first drops a large part at once, a half, a quarter, an eighth or a sixteenth of the members, a whole component, every outsider, every noise or stray link, half the links, and only then single items, so a failure on a scheme of a thousand members shrinks in tens of steps. Between the large drops and the single removals it contracts chains, a half of the middle of a run, then a quarter and on down to one member, joining the neighbours, so a failure that needs a long chain keeps the chain and loses its length (TD-12). A concept is not removed where that would leave a condition that named a concept with none.
 let shrinkCase (case: Case) : Case seq =
     let named (found: Case) = not (List.isEmpty found.Required && List.isEmpty found.Excluded)
     let keeps (smaller: Case) = named smaller || not (named case)
@@ -516,6 +572,15 @@ let shrinkCase (case: Case) : Case seq =
                 let parts = components case
 
                 if List.length parts > 1 then
+                    // Every member linked to no other at once, and then all but one component, since a single removal moves the even sample of members a large case is asked about.
+                    let unlinked = parts |> List.filter (fun part -> part.Count = 1) |> List.collect Set.toList
+
+                    if not (List.isEmpty unlinked) then
+                        yield unlinked
+
+                    for kept in parts |> List.truncate 8 do
+                        yield case.Members |> List.filter (kept.Contains >> not)
+
                     yield! parts |> List.truncate 8 |> List.map Set.toList
 
                 if not (List.isEmpty case.Outsiders) then
@@ -530,6 +595,16 @@ let shrinkCase (case: Case) : Case seq =
 
             if keeps smaller then
                 yield smaller
+
+        for run in chainRuns case |> List.truncate 8 do
+            let length = List.length run
+            let counts = List.unfold (fun count -> if count >= 1 then Some(count, count / 2) else None) (max 1 (length / 2))
+
+            for count in counts do
+                yield contractConcepts case (run |> List.skip ((length - count) / 2) |> List.truncate count |> Set.ofList)
+
+        for name in contractible case |> List.rev do
+            yield contractConcepts case (Set.singleton name)
 
         for name in case.Outsiders @ List.rev case.Members do
             let smaller = dropping [ name ]

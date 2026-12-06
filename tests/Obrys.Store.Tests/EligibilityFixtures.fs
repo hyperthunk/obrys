@@ -2,6 +2,8 @@
 /// Fixtures for eligibility, written by hand as Turtle in LATTICE's terms, with example.org IRIs for everything invented. They are loaded through the store, each part into a graph of its own, so a plan reads the union.
 module internal Obrys.Store.Tests.EligibilityFixtures
 
+open FsCheck
+open FsCheck.FSharp
 open Obrys.Store.SparqlEngine
 
 [<Literal>]
@@ -202,11 +204,134 @@ let parts: (string option * string) list =
 
 /// A dataset holding every part.
 let load () : Dataset =
-    let dataset = Dataset()
+    let dataset = Dataset.Create()
 
     for graph, text in parts do
         match loadTurtle dataset graph (prefixes + text) with
         | Ok() -> ()
         | Error failure -> failwithf "A fixture was refused: %A" failure
+
+    dataset
+
+// ---------------------------------------------------------------------------------------------- generated datasets
+
+let private generated = "https://example.org/obrys/generated/"
+let private elg = "https://www.nebularis.org/neuro-semantic/lattice/eligibility#"
+let private voc = "https://www.nebularis.org/neuro-semantic/lattice/vocabulary#"
+let private fnd = "https://www.nebularis.org/neuro-semantic/lattice/foundation#"
+let private skos = "http://www.w3.org/2004/02/skos/core#"
+let private xsd = "http://www.w3.org/2001/XMLSchema#"
+
+/// The condition every generated dataset is asked about.
+let generatedCondition: Term = Iri(generated + "k0")
+
+/// The scopes and the time a generated dataset's contract is resolved for.
+let generatedScope: Term = Iri(generated + "e0")
+
+/// A name in three spellings the engine may treat as one where our terms do not: as written, with the host in capitals, and with its first letter percent-encoded.
+let private spelled (local: string) : Gen<Term> =
+    Gen.frequency
+        [ 6, Gen.constant (Iri(generated + local))
+          1, Gen.constant (Iri("https://EXAMPLE.org/obrys/generated/" + local))
+          1, Gen.constant (Iri(sprintf "%s%%%02x%s" generated (int local[0]) (local.Substring 1))) ]
+
+/// A literal of a kind a reader converts, in spellings that differ in our terms and may not in the engine's.
+let private literal: Gen<Term> =
+    Gen.elements
+        [ Literal("x", None, None)
+          Literal("x", None, Some(xsd + "string"))
+          Literal("x", Some "en", None)
+          Literal("x", Some "EN", None)
+          Literal("1", None, Some(xsd + "integer"))
+          Literal("01", None, Some(xsd + "integer"))
+          Literal("true", None, Some(xsd + "boolean")) ]
+
+let private concept: Gen<Term> =
+    Gen.frequency [ 8, Gen.elements [ "c0"; "c1"; "c2"; "c3"; "c4"; "c5" ] |> Gen.bind spelled; 1, Gen.elements [ Blank "n0"; Blank "n1" ]; 1, literal ]
+
+let private scheme: Gen<Term> = Gen.frequency [ 8, Gen.elements [ "s0"; "s1" ] |> Gen.bind spelled; 1, literal ]
+let private contract: Gen<Term> = Gen.elements [ "t0"; "t1" ] |> Gen.bind spelled
+
+let private some (most: int) (values: Gen<'a>) : Gen<'a list> =
+    gen {
+        let! count = Gen.choose (0, most)
+        return! Gen.listOfLength count values
+    }
+
+let private triple (subject: Term) (predicate: string) (object: Term) : Triple = { Subject = subject; Predicate = Iri predicate; Object = object }
+
+/// The condition, in every strategy and defect a plan reads: no strategy or two, another wildcard policy, a missing contract, any number of concepts, and a negation in several spellings.
+let private conditionTriples: Gen<Triple list> =
+    gen {
+        let! strategies =
+            Gen.frequency
+                [ 8, Gen.elements [ "HierarchicalMatch"; "ExactMatch"; "SetMembership" ] |> Gen.map List.singleton
+                  1, Gen.constant []
+                  1, Gen.constant [ "HierarchicalMatch"; "SetMembership" ] ]
+
+        let! wildcard = Gen.frequency [ 8, Gen.constant [ "NoWildcard" ]; 1, Gen.constant []; 1, Gen.constant [ "SingleDimensionWildcard" ] ]
+        let! contracts = Gen.frequency [ 8, contract |> Gen.map List.singleton; 1, Gen.constant [] ]
+        let! required = some 2 concept
+        let! excluded = some 2 concept
+        let! negated = Gen.frequency [ 4, Gen.constant []; 1, Gen.elements [ Literal("true", None, Some(xsd + "boolean")); Literal("false", None, Some(xsd + "boolean")); Literal("yes", None, None) ] |> Gen.map List.singleton ]
+
+        return
+            [ yield! strategies |> List.map (fun name -> triple generatedCondition (elg + "matchStrategy") (Iri(elg + name)))
+              yield! wildcard |> List.map (fun name -> triple generatedCondition (elg + "wildcardSemantics") (Iri(elg + name)))
+              yield! contracts |> List.map (triple generatedCondition (elg + "constrainedByContract"))
+              yield! required |> List.map (triple generatedCondition (elg + "requiredConcept"))
+              yield! excluded |> List.map (triple generatedCondition (elg + "excludedConcept"))
+              yield! negated |> List.map (triple generatedCondition (elg + "negated")) ]
+    }
+
+/// A binding of a contract to a scheme, for a scope, from a day, and perhaps closed.
+let private bindingTriples (index: int) : Gen<Triple list> =
+    gen {
+        let binding = Iri(sprintf "%sb%d" generated index)
+        let period = Blank(sprintf "p%d" index)
+        let! forContract = contract
+        let! binds = scheme
+        let! scope = Gen.elements [ generatedScope; Iri(generated + "e1") ]
+        let! from = Gen.elements [ "2026-01-01T00:00:00Z"; "2026-06-01T00:00:00Z" ]
+        let! closed = Gen.elements [ false; false; true ]
+
+        return
+            [ triple binding (voc + "forContract") forContract
+              triple binding (voc + "bindsScheme") binds
+              triple binding (voc + "bindingScope") scope
+              triple binding (fnd + "hasTemporalScope") period
+              triple period (fnd + "validFrom") (Literal(from, None, Some(xsd + "dateTime")))
+              if closed then
+                  triple (Iri(sprintf "%sclosure%d" generated index)) (voc + "closesBinding") binding
+                  triple (Iri(sprintf "%sclosure%d" generated index)) (voc + "closedAt") (Literal("2026-02-01T00:00:00Z", None, Some(xsd + "dateTime"))) ]
+    }
+
+/// A dataset shaped as eligibility reads it, with every kind of term and spelling, each triple put in the default graph or one of three named ones, so one triple may sit in several: a condition, contracts with bound schemes and bindings, members, links of the relation to any term, and noise.
+let eligibilityShaped: Gen<(string option * Triple) list> =
+    gen {
+        let! condition = conditionTriples
+        let! bound = some 2 (Gen.zip contract scheme |> Gen.map (fun (named, bound) -> triple named (voc + "boundScheme") bound))
+        let! bindingCount = Gen.choose (0, 2)
+        let! bound' = [ 0 .. bindingCount - 1 ] |> List.map bindingTriples |> Gen.sequenceToList
+        let! members = some 10 (Gen.zip concept scheme |> Gen.map (fun (member', inScheme) -> triple member' (skos + "inScheme") inScheme))
+        let! links = some 12 (Gen.zip concept (Gen.frequency [ 6, concept; 1, literal ]) |> Gen.map (fun (lower, upper) -> triple lower (skos + "broader") upper))
+        let! noise = some 4 (Gen.zip3 concept (Gen.elements [ skos + "inScheme"; skos + "broader"; elg + "requiredConcept"; generated + "p" ]) concept |> Gen.map (fun (s, p, o) -> triple s p o))
+        let triples = condition @ bound @ List.concat bound' @ members @ links @ noise
+        let! graphs = Gen.listOfLength (List.length triples) (Gen.elements [ None; Some(generated + "g1"); Some(generated + "g2"); Some(generated + "g3") ])
+        let! twice = Gen.listOfLength (List.length triples) (Gen.elements [ None; None; None; Some(generated + "g1") ])
+
+        return
+            List.zip graphs triples
+            @ (List.zip twice triples |> List.choose (fun (graph, again) -> graph |> Option.map (fun named -> Some named, again)))
+    }
+
+/// A dataset holding triples, each in its graph.
+let datasetOf (placed: (string option * Triple) list) : Dataset =
+    let dataset = Dataset.Create()
+
+    for graph, triples in placed |> List.groupBy fst do
+        match addTriples dataset graph (triples |> List.map snd) with
+        | Ok() -> ()
+        | Error reason -> failwithf "The triples were refused: %s" reason
 
     dataset

@@ -393,6 +393,23 @@ let tests =
                     let facts = fact (concept "c2") (skosTerm "broader") (concept "c2") :: plain
                     Expect.equal (refusal facts) (Some(Cycle(scheme, skosTerm "broader", concept "c2"))) ""
 
+                // The cycle check is one iterative pass (TD-06), so a chain far longer than a recursive walk's stack allows is planned, and a cycle in its middle is found and named by its first member.
+                testCase "a chain of 100,000 members is planned and walked, and a cycle in its middle names its first member"
+                <| fun () ->
+                    let members = List.init 100000 (sprintf "c%06d")
+
+                    let chain =
+                        { technology with
+                            Members = members
+                            Outsiders = []
+                            Links = List.pairwise members
+                            Required = [ "c099999" ]
+                            Excluded = [] }
+
+                    Expect.equal (outcome chain [ "c000000" ]) (Ok P) "The bottom of the chain is beneath the required top."
+                    let cyclic = { chain with Links = ("c070000", "c050000") :: chain.Links }
+                    Expect.equal (refusal (graphOf cyclic)) (Some(Cycle(scheme, skosTerm "broader", concept "c050000"))) "c050000 to c070000 lie on the cycle, and c050000 is the first of them."
+
                 testCase "a negation that is not a boolean"
                 <| fun () ->
                     let value = Literal("yes", None, None)

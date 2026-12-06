@@ -79,7 +79,7 @@ let tests =
           testCase "a query runs in a process that has asked for nothing else first"
           <| fun () ->
               // The entry point registers the function itself, so no caller has to remember to.
-              let dataset = SparqlEngine.Dataset()
+              let dataset = SparqlEngine.Dataset.Create()
 
               let result = SparqlEngine.runQuery dataset "SELECT ?e WHERE { BIND(ENCODE_FOR_URI(\"a b\") AS ?e) }"
               Expect.equal result (Ok(SparqlEngine.Solutions([ "e" ], [ Map.ofList [ "e", SparqlEngine.Literal("a%20b", None, None) ] ]))) "The first query in the process did not give the encoded text." ]

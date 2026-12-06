@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /// The one entry point to the SPARQL engine (OB-KDR-006, decisions 1, 5 and 6). Every query and update runs here and nowhere else. Each one is replaced, parsed, checked and then evaluated, or refused with a value.
 ///
-/// No engine type crosses this module's signatures. A dataset is held in memory. Persistence is a later decision.
-module internal Obrys.Store.SparqlEngine
+/// The store's surface is named operations, each taking the opaque `Dataset` and taking its lock inside (OB-KDR-006, addendum of 2026-12-06). No engine object, lock or reader leaves this module, and no operation runs a caller's function under the lock. A dataset is held in memory. Persistence is a later decision.
+module Obrys.Store.SparqlEngine
 
 open System
 open VDS.RDF
@@ -11,26 +11,27 @@ open VDS.RDF.Query
 open VDS.RDF.Query.Datasets
 open VDS.RDF.Update
 open Obrys.Store.Check
+open Obrys.Eligibility
 
 /// An RDF term. A literal's datatype is absent for a simple literal, an xsd:string literal and a language-tagged one.
-type Term =
+type internal Term =
     | Iri of string
     | Literal of lexical: string * language: string option * datatype: string option
     | Blank of string
 
-type Triple = { Subject: Term; Predicate: Term; Object: Term }
+type internal Triple = { Subject: Term; Predicate: Term; Object: Term }
 
 /// A triple and the graph it is in, which is absent for the default graph.
-type Quad = { Graph: string option; Triple: Triple }
+type internal Quad = { Graph: string option; Triple: Triple }
 
 /// What a query gives. A solution holds the variables that are bound. An unbound variable is absent.
-type QueryResult =
+type internal QueryResult =
     | Solutions of variables: string list * rows: Map<string, Term> list
     | Answer of bool
     | Triples of Triple list
 
 /// Why a query or update did not run or did not finish.
-type Failure =
+type internal Failure =
     /// The engine's parser refused the text.
     | ParseFailed of message: string
     /// The tokeniser's position for a call did not hold the text expected there, so nothing was cut and nothing ran.
@@ -40,43 +41,49 @@ type Failure =
     /// The engine raised an RDF exception while evaluating.
     | EvaluationFailed of message: string
 
-/// The dataset the engine evaluates over, held in memory. Several threads may call the entry points on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, accepted for the time being).
-[<Sealed>]
-type Dataset() =
-    let store = new TripleStore()
-    let dataset = new InMemoryDataset(store, false)
+/// The dataset the engine evaluates over, held in memory. It is opaque outside this module, so the engine's objects and the lock it holds are reached only through the operations below. Several threads may call them on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, accepted for the time being).
+[<NoEquality; NoComparison>]
+type Dataset =
+    private
+        { Store: TripleStore
+          Engine: InMemoryDataset
+          // The engine's own lock covers its query and update processors and nothing else, so a merge, a flush and a read of the graphs take none (OB-3b). It refuses recursion, and no operation takes it twice. A lock of the boundary with an imperative library, so mutation is contained here.
+          Gate: System.Threading.ReaderWriterLockSlim }
 
-    // The engine's own lock covers its query and update processors and nothing else, so a merge, a flush and a read of the graphs take none (OB-3b). It refuses recursion, so a caller cannot hold it around a processor, and our own is kept instead. A lock of the boundary with an imperative library, so mutation is contained here.
-    let gate = new System.Threading.ReaderWriterLockSlim(System.Threading.LockRecursionPolicy.NoRecursion)
+    /// A new, empty dataset.
+    static member Create() : Dataset =
+        let store = new TripleStore()
 
-    member internal _.Engine: ISparqlDataset = dataset
-    member internal _.Flush() : unit = dataset.Flush()
+        { Store = store
+          Engine = new InMemoryDataset(store, false)
+          Gate = new System.Threading.ReaderWriterLockSlim(System.Threading.LockRecursionPolicy.NoRecursion) }
 
-    member internal _.Graphs: IGraph list = store.Graphs |> Seq.toList
+/// Runs a read with every write held off until it ends. Readers run together.
+let private read (dataset: Dataset) (body: unit -> 'a) : 'a =
+    dataset.Gate.EnterReadLock()
 
-    /// Runs a read with every write held off until it ends. Readers run together.
-    member internal _.Read<'a>(read: unit -> 'a) : 'a =
-        gate.EnterReadLock()
+    try
+        body ()
+    finally
+        dataset.Gate.ExitReadLock()
 
-        try
-            read ()
-        finally
-            gate.ExitReadLock()
+/// Runs a write alone, with no reader and no other write beside it.
+let private write (dataset: Dataset) (body: unit -> 'a) : 'a =
+    dataset.Gate.EnterWriteLock()
 
-    /// Runs a write alone, with no reader and no other write beside it.
-    member internal _.Write<'a>(write: unit -> 'a) : 'a =
-        gate.EnterWriteLock()
+    try
+        body ()
+    finally
+        dataset.Gate.ExitWriteLock()
 
-        try
-            write ()
-        finally
-            gate.ExitWriteLock()
+/// The dataset's graphs, the default graph and each named one, listed under a lock the caller holds.
+let private graphs (dataset: Dataset) : IGraph list = dataset.Store.Graphs |> Seq.toList
 
-    /// Adds a graph's triples to the graph of the same name, or adds the graph where there is none.
-    member internal this.Merge(graph: IGraph) : unit =
-        this.Write(fun () ->
-            store.Add(graph, true) |> ignore
-            dataset.Flush())
+/// Adds a graph's triples to the graph of the same name, or adds the graph where there is none.
+let private merge (dataset: Dataset) (graph: IGraph) : unit =
+    write dataset (fun () ->
+        dataset.Store.Add(graph, true) |> ignore
+        dataset.Engine.Flush())
 
 let private xsdString = "http://www.w3.org/2001/XMLSchema#string"
 
@@ -153,17 +160,17 @@ let private parseUpdate (text: string) : Result<SparqlUpdateCommandSet, Failure>
     parsing (fun () -> SparqlUpdateParser(syntax).ParseFromString text)
 
 /// Parses text as it stands and gives the hits left in it. Nothing is replaced and nothing runs.
-let inspectQuery (text: string) : Result<Hit list, Failure> =
+let internal inspectQuery (text: string) : Result<Hit list, Failure> =
     EncodeForUri.ensureRegistered ()
     parseQuery text |> Result.map checkQuery
 
 /// Parses an update as it stands and gives the hits left in it. Nothing is replaced and nothing runs.
-let inspectUpdate (text: string) : Result<Hit list, Failure> =
+let internal inspectUpdate (text: string) : Result<Hit list, Failure> =
     EncodeForUri.ensureRegistered ()
     parseUpdate text |> Result.map checkUpdate
 
 /// Replaces each call of the built-in in a text, in the syntax the engine parses it in. Nothing is parsed or run.
-let replaceCalls (text: string) : Replacement.Outcome =
+let internal replaceCalls (text: string) : Replacement.Outcome =
     EncodeForUri.ensureRegistered ()
     Replacement.apply syntax text
 
@@ -175,13 +182,13 @@ let private replaced (text: string) (parse: string -> Result<'parsed, Failure>) 
     | Replacement.Replaced(changed, _) -> parse changed
 
 /// Runs a query. The text is replaced, parsed and checked first, and a query the check refuses does not run.
-let runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
+let internal runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
     replaced text (fun changed ->
         parseQuery changed
         |> Result.bind (fun parsed ->
             match checkQuery parsed with
             | [] ->
-                dataset.Read(fun () ->
+                read dataset (fun () ->
                     try
                         use processor = new LeviathanQueryProcessor(dataset.Engine)
 
@@ -193,18 +200,18 @@ let runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
                     | :? RdfException as error -> Error(EvaluationFailed error.Message))
             | hits -> Error(Refused hits)))
 
-/// Runs an update. The text is replaced, parsed and checked first, and an update the check refuses does not run.
-let runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
+/// Runs an update. The text is replaced, parsed and checked first, and an update the check refuses does not run. Named writes, one for each kind of change and each with one entry in the log, arrive with OB-3c, where LATTICE's generated operations would later sit, and then replace this for every caller but the tests.
+let internal runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
     replaced text (fun changed ->
         parseUpdate changed
         |> Result.bind (fun parsed ->
             match checkUpdate parsed with
             | [] ->
                 // The flush is inside the write, since the engine's processor releases its own lock before it.
-                dataset.Write(fun () ->
+                write dataset (fun () ->
                     try
                         LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
-                        dataset.Flush()
+                        dataset.Engine.Flush()
                         Ok()
                     with
                     | :? RdfParseException as error -> Error(ParseFailed error.Message)
@@ -212,9 +219,9 @@ let runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
             | hits -> Error(Refused hits)))
 
 /// Every quad in the dataset, in no stated order, read whole with no write beside it.
-let quads (dataset: Dataset) : Result<Quad list, string> =
-    dataset.Read(fun () ->
-        dataset.Graphs
+let internal quads (dataset: Dataset) : Result<Quad list, string> =
+    read dataset (fun () ->
+        graphs dataset
         |> List.collect (fun graph ->
             let name =
                 match Option.ofObj graph.Name with
@@ -240,32 +247,33 @@ let private toNode (term: Term) : INode option =
         | _ -> None
     | Literal(lexical, None, None) -> Some(LiteralNode(lexical, false) :> INode)
 
-/// Raised inside `reading` when a stored node has no term, and turned into an error there. A node of that kind cannot enter through the store's entry points, so it is a fault and never a refusal.
-exception Unrepresentable of string
+/// Raised by a lookup that meets a stored node with no term, and turned into a fault by `eligibilityPlan`. A node of that kind cannot enter through the store's operations, so it is a fault and never a refusal.
+exception private Unrepresentable of string
 
-/// What a reader asks of the dataset inside `reading`. Each answer is a list of our own terms, taken from the engine's indexes over the union of every graph, the default graph and each named one, in no stated order and with a term once for each triple that holds it. It is valid only while the function given to `reading` runs.
-type Lookups =
-    /// The objects of the triples with this subject and predicate.
-    abstract Objects: subject: Term * predicate: Term -> Term list
-    /// The subjects of the triples with this predicate and object.
-    abstract Subjects: predicate: Term * object: Term -> Term list
+/// A term of the store as a term of eligibility. The two are kept apart, and this is the one place they meet.
+let internal toEligibility (term: Term) : Obrys.Eligibility.Term =
+    match term with
+    | Iri iri -> Obrys.Eligibility.Iri iri
+    | Literal(lexical, language, datatype) -> Obrys.Eligibility.Literal(lexical, language, datatype)
+    | Blank id -> Obrys.Eligibility.Blank id
 
-/// Lookups over the engine's indexes, closed when the use that holds them ends.
+/// A term of eligibility as a term of the store.
+let internal toStore (term: Obrys.Eligibility.Term) : Term =
+    match term with
+    | Obrys.Eligibility.Iri iri -> Iri iri
+    | Obrys.Eligibility.Literal(lexical, language, datatype) -> Literal(lexical, language, datatype)
+    | Obrys.Eligibility.Blank id -> Blank id
+
+/// The graph reader eligibility reads through (OB-KDR-007, decisions 2 and 3), over the engine's own indexes of the union of every graph, the default graph and each named one. It is made, used and dropped inside `eligibilityPlan`, under the read lock, and never leaves this module.
 [<Sealed>]
-type private IndexLookups(graphs: IGraph list) =
-    // Set once when the use ends, so a lookup kept past it fails clearly instead of reading an index beside a writer.
-    let mutable closed = false
-
+type private IndexReader(graphs: IGraph list) =
     let convert (node: INode) : Term =
         match toTerm node with
         | Ok term -> term
         | Error reason -> raise (Unrepresentable reason)
 
-    // Each graph's lookup is copied into a list at once, since the engine returns the live set of its index. A triple is kept only where its terms equal the ones asked for, so the answer is the one our own terms give, whatever wider equality the engine's index uses, for example a language tag in another case.
-    let find (first: Term) (second: Term) (lookup: IGraph -> INode -> INode -> seq<VDS.RDF.Triple>) (matches: Triple -> bool) (pick: Triple -> Term) : Term list =
-        if System.Threading.Volatile.Read(&closed) then
-            invalidOp "A reader was used after the function it was given to had returned, when it no longer holds the dataset's read lock."
-
+    // Each graph's lookup is copied into a list at once, since the engine returns the live set of its index. A triple is kept only where its terms equal the ones asked for, so the answer is the one our own terms give, whatever wider equality the engine's index uses, for example a language tag in another case. Each term is then given once and sorted, so an answer depends on the graph and never on the order of the engine's sets.
+    let find (first: Term) (second: Term) (lookup: IGraph -> INode -> INode -> seq<VDS.RDF.Triple>) (matches: Triple -> bool) (pick: Triple -> Term) : Obrys.Eligibility.Term list =
         match toNode first, toNode second with
         | Some one, Some other ->
             graphs
@@ -273,32 +281,34 @@ type private IndexLookups(graphs: IGraph list) =
             |> List.choose (fun triple ->
                 let found = { Subject = convert triple.Subject; Predicate = convert triple.Predicate; Object = convert triple.Object }
                 if matches found then Some(pick found) else None)
+            |> List.map toEligibility
+            |> List.distinct
+            |> List.sort
         | _ -> []
 
-    member _.Close() : unit = System.Threading.Volatile.Write(&closed, true)
-
-    interface Lookups with
-        member _.Objects(subject, predicate) =
+    interface IGraphReader with
+        member _.Objects(subject, property) =
+            let subject, predicate = toStore subject, toStore property
             find subject predicate (fun graph s p -> graph.GetTriplesWithSubjectPredicate(s, p)) (fun t -> t.Subject = subject && t.Predicate = predicate) (fun t -> t.Object)
 
-        member _.Subjects(predicate, object) =
+        member _.Subjects(property, value) =
+            let predicate, object = toStore property, toStore value
             find predicate object (fun graph p o -> graph.GetTriplesWithPredicateObject(p, o)) (fun t -> t.Predicate = predicate && t.Object = object) (fun t -> t.Subject)
 
-/// Runs a function over lookups of the engine's own indexes with the dataset's read lock held for the whole of it, and gives its result, or an error where a lookup met a stored node that has no term. No write runs while it does, and readers run beside it.
-///
-/// The function must not call the store's other entry points, nor `reading` again. The lock refuses recursion, so such a call on the same dataset raises `LockRecursionException` at once and never waits. Nothing the function returns may hold the lookups, which fail once it has returned. A lookup costs one index lookup in each graph and a copy of what it found, never a copy of the dataset.
-let reading (dataset: Dataset) (use': Lookups -> 'a) : Result<'a, string> =
-    dataset.Read(fun () ->
-        // Nothing inside takes the lock again. The graphs are listed once, under the lock, and each lookup reads the indexes alone.
-        let lookups = IndexLookups(dataset.Graphs)
+/// Why `eligibilityPlan` gave no plan. A refusal is eligibility's own answer about the condition, and a fault is the store's, kept apart so a caller never reads one as the other.
+type PlanFailure =
+    /// Eligibility refused the condition, for this reason.
+    | EligibilityRefused of Refusal
+    /// The store met a stored node that has no term, which its operations never write.
+    | StoreFault of reason: string
 
+/// The plan for a condition, read from the union of every graph of the dataset, or why there is none (OB-KDR-007). The read lock is held while the plan is built and no write runs beside it, so a plan never sees part of a write. A lookup costs one index lookup in each graph and a copy of what it found, never a copy of the dataset. The plan holds values of our own, and deciding from it reads the dataset no more.
+let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: Obrys.Eligibility.Term) : Result<Plan, PlanFailure> =
+    read dataset (fun () ->
         try
-            try
-                Ok(use' lookups)
-            with Unrepresentable reason ->
-                Error reason
-        finally
-            lookups.Close())
+            Evaluation.plan (IndexReader(graphs dataset)) context condition |> Result.mapError EligibilityRefused
+        with Unrepresentable reason ->
+            Error(StoreFault reason))
 
 let private emptyGraph (name: string option) : Result<IGraph, string> =
     try
@@ -308,8 +318,8 @@ let private emptyGraph (name: string option) : Result<IGraph, string> =
     with :? UriFormatException as error ->
         Error error.Message
 
-/// Parses Turtle into a graph of the dataset, the default graph where no name is given, merged with what that graph holds. The text is parsed whole first, so a text the parser refuses adds nothing.
-let loadTurtle (dataset: Dataset) (graph: string option) (text: string) : Result<unit, Failure> =
+/// Parses Turtle into a graph of the dataset, the default graph where no name is given, merged with what that graph holds. The text is parsed whole first, so a text the parser refuses adds nothing. Named writes arrive with OB-3c, as for `runUpdate`.
+let internal loadTurtle (dataset: Dataset) (graph: string option) (text: string) : Result<unit, Failure> =
     emptyGraph graph
     |> Result.mapError ParseFailed
     |> Result.bind (fun parsed ->
@@ -317,10 +327,10 @@ let loadTurtle (dataset: Dataset) (graph: string option) (text: string) : Result
             use reader = new IO.StringReader(text)
             TurtleParser().Load(parsed, reader)
             parsed))
-    |> Result.map dataset.Merge
+    |> Result.map (merge dataset)
 
-/// Adds triples to a graph of the dataset, the default graph where no name is given. Nothing is added if a term cannot be made into a node.
-let addTriples (dataset: Dataset) (graph: string option) (triples: Triple list) : Result<unit, string> =
+/// Adds triples to a graph of the dataset, the default graph where no name is given. Nothing is added if a term cannot be made into a node. Named writes arrive with OB-3c, as for `runUpdate`.
+let internal addTriples (dataset: Dataset) (graph: string option) (triples: Triple list) : Result<unit, string> =
     emptyGraph graph
     |> Result.bind (fun made ->
         let node (term: Term) : INode =
@@ -335,7 +345,7 @@ let addTriples (dataset: Dataset) (graph: string option) (triples: Triple list) 
             for triple in triples do
                 made.Assert(VDS.RDF.Triple(node triple.Subject, node triple.Predicate, node triple.Object)) |> ignore
 
-            dataset.Merge made
+            merge dataset made
             Ok()
         with
         | :? UriFormatException as error -> Error error.Message
@@ -346,18 +356,18 @@ let addTriples (dataset: Dataset) (graph: string option) (triples: Triple list) 
 let private probeQuery = "SELECT ?e WHERE { BIND(ENCODE_FOR_URI(\"a b/c:d\") AS ?e) }"
 
 /// The parts of a literal the engine gave, each absent where the engine gave null.
-type UpstreamLiteral = { Lexical: string option; Language: string option }
+type internal UpstreamLiteral = { Lexical: string option; Language: string option }
 
 /// What the engine's own ENCODE_FOR_URI gives for the text a b/c:d, run as the engine would run it with no replacement and no check. It is absent if the engine gave no literal. Nothing else in Obrys may do this.
 ///
 /// It exists so that a test can say when the replacement can go. The engine returns a literal with no text and the partly encoded text as its language tag, and a corrected release makes the test that pins this fail (technical debt, OB-KDR-006).
-let upstreamEncodeForUri () : Result<UpstreamLiteral option, Failure> =
+let internal upstreamEncodeForUri () : Result<UpstreamLiteral option, Failure> =
     EncodeForUri.ensureRegistered ()
 
     parseQuery probeQuery
     |> Result.bind (fun parsed ->
         try
-            use processor = new LeviathanQueryProcessor(Dataset().Engine)
+            use processor = new LeviathanQueryProcessor((Dataset.Create()).Engine)
 
             match processor.ProcessQuery parsed with
             | :? SparqlResultSet as set ->

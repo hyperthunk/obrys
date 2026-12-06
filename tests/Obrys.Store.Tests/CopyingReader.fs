@@ -31,9 +31,9 @@ let copy (dataset: SparqlEngine.Dataset) : Result<IGraphReader, string> =
     |> Result.map (fun quads ->
         quads
         |> List.map (fun quad ->
-            { Subject = EligibilityReader.toEligibility quad.Triple.Subject
-              Property = EligibilityReader.toEligibility quad.Triple.Predicate
-              Value = EligibilityReader.toEligibility quad.Triple.Object })
+            { Subject = SparqlEngine.toEligibility quad.Triple.Subject
+              Property = SparqlEngine.toEligibility quad.Triple.Predicate
+              Value = SparqlEngine.toEligibility quad.Triple.Object })
         |> List.distinct
         |> Copy
         :> IGraphReader)

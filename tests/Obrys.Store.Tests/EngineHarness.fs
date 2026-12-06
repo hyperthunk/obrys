@@ -19,7 +19,7 @@ let private seed =
 
 /// A new dataset holding the seed.
 let seededDataset () : Dataset =
-    let dataset = Dataset()
+    let dataset = Dataset.Create()
 
     match runUpdate dataset seed with
     | Ok() -> dataset
