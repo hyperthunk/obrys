@@ -81,6 +81,29 @@ let shrinkWhile (fails: Case -> bool) (case: Case) : Case * int =
 
     go case 0
 
+/// What lies above a concept by a walk that stops once it has reached 64 concepts, the start included, taking the next concepts in sorted order as the evaluator's walk does. It is the seeded fault "the walk stops after 64 concepts" stated in the model's terms.
+let private stoppedAbove (links: (string * string) list) : string -> Set<string> =
+    let parents = links |> List.groupBy fst |> Map.ofList |> Map.map (fun _ found -> found |> List.map snd |> List.distinct |> List.sortBy concept)
+
+    fun start ->
+        let rec walk (reached: Set<string>) (pending: string list) =
+            match pending with
+            | [] -> reached
+            | current :: rest ->
+                let fresh = Map.tryFind current parents |> Option.defaultValue [] |> List.filter (reached.Contains >> not)
+                let taken = fresh |> List.truncate (64 - reached.Count)
+                walk (Set.union reached (Set.ofList taken)) (rest @ taken)
+
+        walk (Set.singleton start) [ start ]
+
+/// Whether the case decides some question it is asked otherwise when the walk stops after 64 concepts.
+let walkStopsAfter64 (case: Case) : bool =
+    let analysis = analyse case
+
+    Option.isNone (refusalOf analysis)
+    && (let stopped = { analysis with Above = stoppedAbove analysis.Within }
+        questions case |> List.exists (fun values -> decideWith analysis values <> decideWith stopped values))
+
 /// A large case of the sample at the large tier's size for which the fault shows.
 let private largeFailing (fails: Case -> bool) : Case option =
     Gen.sampleWithSeed (Rnd 2000UL) largeSize 60 caseGen |> Seq.tryFind fails
@@ -138,4 +161,17 @@ let tests =
                     (fun case ->
                         let analysis = analyse case
                         Option.isNone (refusalOf analysis) && case.Matching = ByHierarchy && List.length analysis.Within >= 3 && decideWith analysis case.Candidates = P)
-                    8 ] ]
+                    8
+
+                // TD-12. A fault that needs more than 64 concepts above a candidate. The case found has 560 members and 151 outsiders, and shrinks to 65 concepts in 124 steps.
+                testCase "the walk stops after 64 concepts, shrunk to the 65 or 66 concepts that show it"
+                <| fun () ->
+                    match largeFailing walkStopsAfter64 with
+                    | None -> failtest "No large case of the sample shows the fault, so the test shows nothing."
+                    | Some found ->
+                        let shrunk, steps = shrinkWhile walkStopsAfter64 found
+                        let concepts = List.length shrunk.Members + List.length shrunk.Outsiders
+                        Expect.isGreaterThanOrEqual (List.length found.Members) 500 "The case shrunk is large."
+                        Expect.isTrue (walkStopsAfter64 shrunk) "The shrunk case still fails."
+                        Expect.isTrue (concepts = 65 || concepts = 66) (sprintf "Shrunk to %d concepts in %d steps, %A." concepts steps shrunk)
+                        Expect.isLessThanOrEqual steps 200 (sprintf "%d steps." steps) ] ]

@@ -575,11 +575,16 @@ let decide (case: Case) (values: string list) : Outcome = decideWith (analyse ca
 let answer (case: Case) (values: string list) : Result<Outcome, Refusal> = answerWith (analyse case) values
 let warnings (case: Case) : Warning list = warningsWith (analyse case)
 
-/// Every n-th item, the first included.
-let private every (step: int) (items: 'a list) : 'a list =
-    items |> List.indexed |> List.filter (fun (index, _) -> index % max 1 step = 0) |> List.map snd
+/// A hash of a name that is the same in every process, FNV-1a over its characters, since a string's own hash code changes from run to run.
+let private stableHash (name: string) : uint32 =
+    name |> Seq.fold (fun hash character -> (hash ^^^ uint32 character) * 16777619u) 2166136261u
 
-/// The questions a property asks of a case: its own candidates, and each concept alone. Where the case names more than 64 concepts, each concept alone is replaced by those that matter to the condition (the named ones, their neighbours, the ends of stray links and the members on a cycle) and an even sample of about 40 members and 8 outsiders, so a large case is asked about 100 questions.
+/// The names whose hash the largest power of two no greater than the count over the target divides, about between the target and twice it. A name's place in the list does not matter, so removing other names never drops one, and a smaller list is asked about every name a larger one was, since the step only halves.
+let private sampled (target: int) (names: string list) : string list =
+    let step = Seq.unfold (fun power -> if power * 2 <= List.length names / target then Some(power * 2, power * 2) else None) 1 |> Seq.fold (fun _ power -> power) 1
+    names |> List.filter (fun name -> stableHash name % uint32 step = 0u)
+
+/// The questions a property asks of a case: its own candidates, and each concept alone. Where the case names more than 64 concepts, each concept alone is replaced by those that matter to the condition (the named ones, their neighbours, the ends of stray links and the members on a cycle) and a sample of about 40 to 80 members and 8 to 16 outsiders chosen by their names, so a large case is asked about 100 questions and a shrink that removes other concepts keeps every question a failure was found on.
 let questions (case: Case) : string list list =
     let concepts = case.Members @ case.Outsiders
 
@@ -597,7 +602,7 @@ let questions (case: Case) : string list list =
 
             let stray = case.Stray |> List.truncate 6 |> List.collect (fun (lower, upper) -> [ lower; upper ])
             let cyclic = cyclicComponents case.Links |> List.collect Set.toList |> List.truncate 6
-            let sample = every (List.length case.Members / 40) case.Members @ every (List.length case.Outsiders / 8) case.Outsiders
+            let sample = sampled 40 case.Members @ sampled 8 case.Outsiders
             List.distinct (Set.toList named @ near @ stray @ cyclic @ sample)
 
     case.Candidates :: (singles |> List.map List.singleton)
