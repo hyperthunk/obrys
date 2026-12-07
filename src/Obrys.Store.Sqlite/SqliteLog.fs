@@ -45,7 +45,7 @@ module private Codes =
     let primaryKey = 1555
     let notADatabase = 26
 
-let private validate (options: Options) : Result<Options, OpenFailure> =
+let internal validate (options: Options) : Result<Options, OpenFailure> =
     let seconds = options.BusyTimeout.TotalSeconds
 
     if String.IsNullOrWhiteSpace options.Path then
@@ -60,7 +60,7 @@ let private validate (options: Options) : Result<Options, OpenFailure> =
         Ok options
 
 /// The connection string, built by the driver's own builder so a path is a path and never a keyword.
-let private connectionString (options: Options) : string =
+let internal connectionString (options: Options) : string =
     let builder = SqliteConnectionStringBuilder()
     builder.DataSource <- options.Path
     builder.Mode <- SqliteOpenMode.ReadWrite
@@ -70,30 +70,30 @@ let private connectionString (options: Options) : string =
     builder.DefaultTimeout <- int options.BusyTimeout.TotalSeconds
     builder.ToString()
 
-let private command (connection: SqliteConnection) (transaction: SqliteTransaction option) (text: string) : SqliteCommand =
+let internal command (connection: SqliteConnection) (transaction: SqliteTransaction option) (text: string) : SqliteCommand =
     let command = connection.CreateCommand()
     command.CommandText <- text
     transaction |> Option.iter (fun t -> command.Transaction <- t)
     command
 
-let private parameter (command: SqliteCommand) (name: string) (kind: SqliteType) (value: objnull) : unit =
+let internal parameter (command: SqliteCommand) (name: string) (kind: SqliteType) (value: objnull) : unit =
     command.Parameters.Add(name, kind).Value <- value
 
-let private scalarText (connection: SqliteConnection) (text: string) : string =
+let internal scalarText (connection: SqliteConnection) (text: string) : string =
     use command = command connection None text
 
     match command.ExecuteScalar() with
     | null -> ""
     | value -> string value
 
-let private execute (connection: SqliteConnection) (transaction: SqliteTransaction option) (text: string) : unit =
+let internal execute (connection: SqliteConnection) (transaction: SqliteTransaction option) (text: string) : unit =
     use command = command connection transaction text
     command.ExecuteNonQuery() |> ignore
 
-let private isBusy (e: SqliteException) = e.SqliteErrorCode = Codes.busy || e.SqliteErrorCode = Codes.locked
+let internal isBusy (e: SqliteException) = e.SqliteErrorCode = Codes.busy || e.SqliteErrorCode = Codes.locked
 
 /// Opens a connection to an existing file, sets each setting and reads every setting back. In exclusive locking mode the reads take the file's lock and hold it.
-let private connect (options: Options) (wanted: Setting list) : Result<SqliteConnection, OpenFailure> =
+let internal connect (options: Options) (wanted: Setting list) : Result<SqliteConnection, OpenFailure> =
     // A connection of the boundary with ADO.NET, which is imperative by design. It is disposed on every path that does not return it.
     let connection = new SqliteConnection(connectionString options)
 
@@ -114,14 +114,14 @@ let private connect (options: Options) (wanted: Setting list) : Result<SqliteCon
     | :? SqliteException as e when e.SqliteErrorCode = Codes.notADatabase -> refuse (NotALog "the file is not a SQLite database")
     | :? SqliteException as e -> refuse (OpenFault e.Message)
 
-let private readEpoch (connection: SqliteConnection) (transaction: SqliteTransaction option) : Result<Epoch, LogFailure> =
+let internal readEpoch (connection: SqliteConnection) (transaction: SqliteTransaction option) : Result<Epoch, LogFailure> =
     use command = command connection transaction Schema.SelectEpoch
 
     match command.ExecuteScalar() with
     | :? int64 as value -> Epoch.create value |> Result.mapError (fun _ -> Fault(sprintf "the log's epoch is %d, which is not an epoch" value))
     | _ -> Error(Fault "the log has no epoch")
 
-let private readHead (connection: SqliteConnection) (transaction: SqliteTransaction option) : Result<Position option, LogFailure> =
+let internal readHead (connection: SqliteConnection) (transaction: SqliteTransaction option) : Result<Position option, LogFailure> =
     use command = command connection transaction Schema.SelectHead
     use reader = command.ExecuteReader()
 
@@ -146,7 +146,7 @@ let private arrayOf (bytes: ReadOnlyMemory<byte>) : byte array =
 
 /// The log over one open connection.
 [<Sealed>]
-type private SqliteLog(connection: SqliteConnection, caps: Caps) =
+type internal SqliteLog(connection: SqliteConnection, caps: Caps) =
     // One lock serialises every use of the connection, which is not safe for two threads. Mutation of the boundary with ADO.NET, contained here.
     let gate = obj ()
     let mutable closed = false
@@ -220,6 +220,9 @@ type private SqliteLog(connection: SqliteConnection, caps: Caps) =
                         | _ -> malformed "its content is not the log's")
 
     member _.NativeVersion() : Result<string, LogFailure> = withConnection (fun connection -> Ok(scalarText connection Schema.SelectNativeVersion))
+
+    /// Runs an operation on the connection under the log's lock, for the backup command (OB-3c5).
+    member internal _.Run(operation: SqliteConnection -> Result<'a, LogFailure>) : Result<'a, LogFailure> = withConnection operation
 
     member _.Dispose() =
         lock gate (fun () ->
@@ -351,7 +354,7 @@ type private SqliteLog(connection: SqliteConnection, caps: Caps) =
         member this.Dispose() = this.Dispose()
 
 /// Checks the file is Obrys's log at this build's schema version.
-let private checkLog (connection: SqliteConnection) : Result<unit, OpenFailure> =
+let internal checkLog (connection: SqliteConnection) : Result<unit, OpenFailure> =
     try
         let identifier = scalarText connection applicationId.Read
 

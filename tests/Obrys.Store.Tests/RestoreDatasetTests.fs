@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: MPL-2.0
+/// A dataset across a restore, and `initialise` (OB-KDR-008, answers 1, 9, 54 and 55, the OB-3c sketch's sections 4, 5 and 8). A dataset opened before a restore refuses to write after it, since the epoch moved. A replay across an epoch boundary equals the model. `initialise` writes the first entries of a new log in batches within the caps, under its own cause, and refuses a log that holds an entry.
+module Obrys.Store.Tests.RestoreDatasetTests
+
+open System
+open Expecto
+open FsCheck
+open FsCheck.FSharp
+open Obrys.Store
+open Obrys.Store.Canonical
+open Obrys.Store.Commit
+open Obrys.Store.Initialise
+open Obrys.Store.Log
+open Obrys.Store.Sqlite
+open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
+open Obrys.Store.Tests.LogSupport
+
+let private config = { FsCheckConfig.defaultConfig with maxTest = 30 * Generators.scale; endSize = 20 }
+
+/// A log and its epoch record made by the create command, and the record's path.
+let private created (folder: TempFolder) (caps: Caps) : string * string =
+    let path = folder.File "log.db"
+    let recordPath = folder.File "log.epochs"
+    Restore.create { options path with Caps = caps } recordPath baseTime |> ok "create"
+    path, recordPath
+
+let private restoreAt (path: string) (recordPath: string) (backupPath: string) =
+    Restore.restore (options path) recordPath backupPath baseTime
+
+/// The quads of the pool, one for each index, so a change toggles quads by index.
+let private pooled (index: int) : LogQuad = logQuad (sprintf "s%d" index) (sprintf "v%d" index)
+
+/// A change as the indices of the quads it toggles, each added where the model lacks it and removed where it holds it.
+let private toggle (state: Set<LogQuad>) (indices: int list) : Quad list * Quad list =
+    let quads = indices |> List.distinct |> List.map pooled
+    let removed, added = quads |> List.partition state.Contains
+    List.map toQuad added, List.map toQuad removed
+
+let private applyModel (state: Set<LogQuad>) (indices: int list) : Set<LogQuad> =
+    indices |> List.distinct |> List.map pooled |> List.fold (fun s q -> if Set.contains q s then Set.remove q s else Set.add q s) state
+
+let private changesGen: Gen<int list list> =
+    Gen.sized (fun size -> Gen.choose (0, max 0 (min 8 size)))
+    |> Gen.bind (fun count -> Gen.listOfLength count (Gen.choose (1, 3) |> Gen.bind (fun n -> Gen.listOfLength n (Gen.choose (0, 11)))))
+
+/// Changes before a backup, after it, and after the restore of it.
+let private acrossArb: Arbitrary<int list list * int list list * int list list> =
+    let shrinkList (changes: int list list) = seq { for i in 0 .. List.length changes - 1 -> List.removeAt i changes }
+
+    Arb.fromGenShrink (
+        Gen.zip3 changesGen changesGen changesGen,
+        fun (before, between, after) ->
+            seq {
+                for b in shrinkList before -> b, between, after
+                for b in shrinkList between -> before, b, after
+                for a in shrinkList after -> before, between, a
+            }
+    )
+
+/// Applies the changes to the dataset and the model, each at a time after the one before, and gives the model and the next time.
+let private run (dataset: Dataset) (state: Set<LogQuad>) (millis: int64) (changes: int list list) : Set<LogQuad> * int64 =
+    changes
+    |> List.fold
+        (fun (state, millis) indices ->
+            let added, removed = toggle state indices
+            change dataset (metadataAt millis) added removed |> ok "a change" |> ignore
+            applyModel state indices, millis + 1L)
+        (state, millis)
+
+/// Content for `initialise`, quads in two graphs with literals long enough that a small cap needs several batches.
+let private content (count: int) : Quad list =
+    [ for i in 1..count ->
+          { Graph = Some(if i % 2 = 0 then "https://example.org/obrys/vocabulary/one" else "https://example.org/obrys/vocabulary/two")
+            Triple =
+              { Subject = Iri(sprintf "https://example.org/obrys/vocabulary/c%d" i)
+                Predicate = Iri "http://www.w3.org/2004/02/skos/core#prefLabel"
+                Object = Literal(sprintf "concept %d %s" i (String('x', i % 40)), Some "en", None) } } ]
+
+let private smallCaps: Caps = Caps.Create(1024, 2048) |> ok "small caps"
+
+/// Every row of a log, read through its cursor.
+let private rows (log: ILog) : Row list =
+    let cursor = log.ReadFrom Sequence.first |> ok "the cursor"
+    use cursor = cursor
+
+    let rec gather (acc: Row list) =
+        match cursor.Next() |> ok "a row" with
+        | Some row -> gather (row :: acc)
+        | None -> List.rev acc
+
+    gather []
+
+[<Tests>]
+let tests =
+    testList
+        "A dataset across a restore, and initialise"
+        [ testCase "a dataset opened before a restore refuses to write after it, changes nothing, and a reopen shows the backup in the new epoch"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder Caps.Default
+              let backupPath = folder.File "backup.db"
+              // The file shared, as no deployment opens it, so the restore can run while the dataset is open (answer 53 keeps it out otherwise).
+              let log = SqliteLog.openShared (options path) |> ok "the shared open"
+              let dataset = openDataset log Development |> ok "the dataset"
+              change dataset (metadataAt 1L) [ quad "a" "1" ] [] |> ok "a change" |> ignore
+              Restore.backup log backupPath |> ok "the backup" |> ignore
+              change dataset (metadataAt 2L) [ quad "b" "1" ] [] |> ok "a change after the backup" |> ignore
+
+              let restored = Restore.restoreHolding Settings.Shared (options path) recordPath backupPath baseTime |> ok "the restore beside the dataset"
+              Expect.equal (restored.Epoch.Value, restored.BeganAt.Value) (2L, 2L) "The restore begins epoch 2 after the backup's head."
+
+              match change dataset (metadataAt 3L) [ quad "c" "1" ] [] with
+              | Error(LostRace(EpochMoved(1L, 2L))) -> ()
+              | other -> failtestf "The stale dataset should refuse with the epoch moved, and gave %A." other
+
+              Expect.equal (liveQuads dataset) (set [ logQuad "a" "1"; logQuad "b" "1" ]) "The stale dataset is as it was."
+
+              match change dataset (metadataAt 4L) [ quad "c" "1" ] [] with
+              | Error(Stale(EpochMoved _)) -> ()
+              | other -> failtestf "The stale dataset should refuse every later write, and gave %A." other
+
+              Expect.equal (rows log |> List.map (fun row -> row.Position.Epoch.Value, row.Position.Sequence.Value)) [ 1L, 1L ] "The log holds the backup's one row, and no write of the stale dataset."
+              dispose dataset
+              let reopened = openAt path
+              Expect.equal (liveQuads reopened) (set [ logQuad "a" "1" ]) "The reopened dataset shows the backup."
+              let position = change reopened (metadataAt 5L) [ quad "c" "1" ] [] |> ok "a change after the reopen"
+              Expect.equal (position.Epoch.Value, position.Sequence.Value) (2L, 2L) "The next entry is in epoch 2 at the next sequence."
+              dispose reopened
+
+          testCase "a restore is refused while a dataset of this process holds the log"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder Caps.Default
+              let backupPath = folder.File "backup.db"
+              let log = openLog path
+              let dataset = openDataset log Development |> ok "the dataset"
+              Restore.backup log backupPath |> ok "the backup" |> ignore
+              Expect.equal (restoreAt path recordPath backupPath |> Result.map ignore) (Error Restore.LogInUse) "The restore is refused while the dataset is open."
+              dispose dataset
+              Expect.isOk (restoreAt path recordPath backupPath) "The restore runs once the dataset is disposed."
+
+          testPropertyWithConfig config "a replay across an epoch boundary equals the model of the changes before the backup and after the restore"
+          <| Prop.forAll acrossArb (fun (before, between, after) ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder Caps.Default
+              let backupPath = folder.File "backup.db"
+              let log = openLog path
+              let dataset = openDataset log Development |> ok "the dataset"
+              let atBackup, millis = run dataset Set.empty 1L before
+              Restore.backup log backupPath |> ok "the backup" |> ignore
+              run dataset atBackup millis between |> ignore
+              dispose dataset
+              restoreAt path recordPath backupPath |> ok "the restore" |> ignore
+              let restored = openAt path
+              Expect.equal (liveQuads restored) atBackup "The replay of the restored log is the model at the backup."
+              let final, _ = run restored atBackup (millis + 1000L) after
+              dispose restored
+              let reopened = openAt path
+              let shown = liveQuads reopened
+              let head = position reopened |> ok "the position"
+              dispose reopened
+              Expect.equal shown final "The replay across the boundary is the model."
+
+              Expect.equal
+                  (head |> Option.map (fun p -> p.Epoch.Value, p.Sequence.Value))
+                  (if List.isEmpty after then (if List.isEmpty before then None else Some(1L, int64 before.Length)) else Some(2L, int64 (before.Length + after.Length)))
+                  "The head is in epoch 2 once an entry follows the restore, and the sequence continues.")
+
+          testPropertyWithConfig config "initialise writes the content in batches within the caps under its own cause, the same log for a permutation and a repeat, and a replay shows it"
+          <| Prop.forAll (Arb.fromGen (Gen.zip (Gen.choose (1, 60)) (Gen.choose (0, Int32.MaxValue)))) (fun (count, seed) ->
+              let quads = content count
+              // A permutation from a source seeded by the generator.
+              let random = Random seed
+              let shuffled = quads |> List.map (fun quad -> random.Next(), quad) |> List.sortBy fst |> List.map snd
+
+              let logOf (given: Quad list) =
+                  use folder = new TempFolder()
+                  let path, _ = created folder smallCaps
+                  let log = SqliteLog.openFile { options path with Caps = smallCaps } |> ok "open"
+                  let dataset = openDataset log Development |> ok "the dataset"
+                  let positions = initialise dataset "obrys-0.1.0" "obrys-application" baseTime given |> ok "initialise"
+                  let written = rows log
+                  Expect.equal (liveQuads dataset) (quads |> List.map (fun q -> acceptQuad q |> ok "a quad") |> Set.ofList) "The dataset shows the content."
+                  dispose dataset
+                  let reopened = openDataset (SqliteLog.openFile { options path with Caps = smallCaps } |> ok "reopen") Development |> ok "the replay"
+                  Expect.equal (liveQuads reopened) (quads |> List.map (fun q -> acceptQuad q |> ok "a quad") |> Set.ofList) "A replay shows the content."
+                  dispose reopened
+                  positions, written
+
+              let positions, written = logOf quads
+              Expect.equal (positions |> List.map (fun p -> p.Sequence.Value)) [ 1L .. int64 positions.Length ] "The batches are the first entries, in order."
+              Expect.equal (written |> List.map (fun row -> row.Position)) positions "The log holds one entry for each batch."
+
+              for row in written do
+                  let recorded = Commit.read row.Entry.Metadata.Text |> ok "the metadata"
+                  Expect.equal (recorded.Kind, recorded.Cause, recorded.Principal) (Obrys.Domain.Namespaces.InitialiseCause, "obrys-0.1.0", "obrys-application") "Each entry's cause is initialise, naming the release."
+                  let patch = Patch.unseal smallCaps row.Entry.Patch row.Entry.Digest |> ok "the patch"
+                  Expect.isLessThanOrEqual (Patch.encode patch).Length smallCaps.PatchText "Each batch's text is within the cap."
+                  Expect.isEmpty patch.Removed "A batch only adds."
+
+              let again, rewritten = logOf shuffled
+              Expect.equal again positions "A permutation of the content gives the same positions."
+              Expect.equal (rewritten |> List.map (fun row -> row.Entry.Digest, row.Entry.Metadata.Text)) (written |> List.map (fun row -> row.Entry.Digest, row.Entry.Metadata.Text)) "A permutation and a repeat give the same entries.")
+
+          testCase "initialise is refused on a log that holds an entry, and writes nothing"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, _ = created folder Caps.Default
+              let log = openLog path
+              let dataset = openDataset log Development |> ok "the dataset"
+              let first = change dataset (metadataAt 1L) [ quad "a" "1" ] [] |> ok "a change"
+
+              match initialise dataset "obrys-0.1.0" "obrys-application" baseTime (content 3) with
+              | Error(LogNotEmpty head) -> Expect.equal head first "The refusal names the head."
+              | other -> failtestf "Initialise on a log with an entry should be refused, and gave %A." other
+
+              Expect.equal (rows log |> List.length) 1 "Nothing was written."
+              Expect.equal (liveQuads dataset) (set [ logQuad "a" "1" ]) "The dataset is unchanged."
+              dispose dataset
+
+          testCase "initialise refuses content and metadata the doors refuse, and a dataset with no log, and writes nothing"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, _ = created folder Caps.Default
+              let log = openLog path
+              let dataset = openDataset log Development |> ok "the dataset"
+
+              let refused (given: Quad list) (release: string) (what: string) =
+                  match initialise dataset release "obrys-application" baseTime given with
+                  | Error(InputRefused _) -> ()
+                  | other -> failtestf "%s should be refused, and gave %A." what other
+
+              let one = content 1 |> List.head
+              refused [] "obrys-0.1.0" "empty content"
+              refused [ one; one ] "obrys-0.1.0" "a quad twice"
+              refused [ { one with Graph = None } ] "obrys-0.1.0" "a quad in the default graph"
+              refused [ { one with Triple = { one.Triple with Subject = Blank "b0" } } ] "obrys-0.1.0" "a blank node"
+              refused [ { one with Triple = { one.Triple with Subject = Iri "https://EXAMPLE.org/c" } } ] "obrys-0.1.0" "an IRI the engine would rewrite"
+              refused (content 2) "obrys 0.1.0" "a release with a space"
+              refused (content 2) "" "an empty release"
+
+              match initialise dataset "obrys-0.1.0" "obrys-application" baseTime [ { one with Triple = { one.Triple with Object = Literal(String('x', 2_000), None, None) } } ] with
+              | Ok _ -> ()
+              | other -> failtestf "A quad within the default cap should be written, and gave %A." other
+
+              Expect.equal (rows log |> List.length) 1 "Only the accepted content was written."
+              dispose dataset
+
+              let small = folder.File "small.db"
+              Restore.create { options small with Caps = smallCaps } (folder.File "small.epochs") baseTime |> ok "create"
+              let smallDataset = openDataset (SqliteLog.openFile { options small with Caps = smallCaps } |> ok "open") Development |> ok "the dataset"
+
+              match initialise smallDataset "obrys-0.1.0" "obrys-application" baseTime [ { one with Triple = { one.Triple with Object = Literal(String('x', 2_000), None, None) } } ] with
+              | Error(InputRefused reason) -> Expect.stringContains reason "over the cap" "The refusal names the cap."
+              | other -> failtestf "A quad over the cap alone should be refused, and gave %A." other
+
+              dispose smallDataset
+
+              match initialise (Dataset.Create()) "obrys-0.1.0" "obrys-application" baseTime (content 1) with
+              | Error(WriteFailed([], NotBackedByLog)) -> ()
+              | other -> failtestf "A dataset with no log should be refused, and gave %A." other ]

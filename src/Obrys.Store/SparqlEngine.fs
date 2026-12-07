@@ -1162,7 +1162,11 @@ let private ownGraphRefusal (quads: Canonical.LogQuad list) : DatasetFailure opt
 /// The named operation `change`. Adds and removes quads of live graphs, as a patch the caller computed against the state it read, under the commit metadata it gives, and gives the position of the entry it wrote, or a refusal as a value (OB-KDR-008, answer 49, the sketch's section 4).
 ///
 /// The patch is checked at the door first, every term accepted, every quad in a named graph outside the store's own namespace, and the parts disjoint and not both empty. Each quad names a logical graph and is written to the graph that name is read from. Then the entry takes the write path every named operation takes (`commit`).
-let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+let rec change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+    changeOfKind Obrys.Domain.Namespaces.ChangeCause dataset metadata added removed
+
+/// `change` writing an entry whose cause is of the kind given, one of `Commit.causeKinds`, for the operations built over it (`Initialise`).
+and internal changeOfKind (kind: string) (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
     match dataset.Backing with
     | None -> Error NotBackedByLog
     | Some _ ->
@@ -1172,7 +1176,7 @@ let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (rem
             match ownGraphRefusal (patch.Added @ patch.Removed) with
             | Some refused -> Error refused
             | None ->
-                commit dataset Obrys.Domain.Namespaces.ChangeCause metadata (fun backing ->
+                commit dataset kind metadata (fun backing ->
                     if backing.Control.LiveAs.IsEmpty then
                         Ok(patch, inStore, ())
                     else
@@ -1504,6 +1508,11 @@ let internal engineKeepsGraph () : bool * bool * bool =
         | _ -> false
 
     same, seen, queried
+/// The caps of the dataset's log, none for a dataset with no log.
+let internal logCaps (dataset: Dataset) : Caps option = dataset.Backing |> Option.map (fun backing -> backing.Log.Caps)
+
+/// Runs a body with the dataset's writer mutex held, so no other write of this process comes between the named writes it makes (`Initialise`). The mutex is reentrant, and the body never holds the reader-writer lock.
+let internal holdingWriter (dataset: Dataset) (body: unit -> 'a) : 'a = lock dataset.Writer body
 
 /// The query the probe runs. A constant, never built from a value (PRI-55).
 [<Literal>]

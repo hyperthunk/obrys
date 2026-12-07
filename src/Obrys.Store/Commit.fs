@@ -119,7 +119,9 @@ let internal causeKinds: string list =
       Obrys.Domain.Namespaces.OpenInPlaceCause
       Obrys.Domain.Namespaces.BatchInPlaceCause
       Obrys.Domain.Namespaces.CloseInPlaceCause
-      Obrys.Domain.Namespaces.RollBackInPlaceCause ]
+      Obrys.Domain.Namespaces.RollBackInPlaceCause
+      // OB-3c5's first entries.
+      Obrys.Domain.Namespaces.InitialiseCause ]
 
 /// The text of a time as an entry holds it, UTC to the tick, which is every digit the host's value holds.
 let internal timeText (time: DateTimeOffset) : string =

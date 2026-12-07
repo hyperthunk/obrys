@@ -110,6 +110,9 @@
       <_ObrysNamespacesLine Include="/// The kind of cause of an entry that undoes a batch of an import in place, written by an operator's roll back (answer 51)." />
       <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
       <_ObrysNamespacesLine Include="let RollBackInPlaceCause = Store + &quot;rollBackInPlace&quot;" />
+      <_ObrysNamespacesLine Include="/// The kind of cause of an entry written by initialise, the first entries of a new deployment (OB-KDR-008, answer 1)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let InitialiseCause = Store + &quot;initialise&quot;" />
     </ItemGroup>
     <MakeDir Directories="$(BaseIntermediateOutputPath)" />
     <WriteLinesToFile File="$(ObrysNamespacesFile)" Lines="@(_ObrysNamespacesLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />

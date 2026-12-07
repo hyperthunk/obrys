@@ -5,10 +5,14 @@
     <Compile Include="Schema.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="SqliteLog.fs" />
+    <Compile Include="EpochFile.fs" />
+    <Compile Include="Restore.fs" />
   </ItemGroup>
   <ItemGroup>
     <!-- The tests open a log with the file shared, to race two connections and two processes at the guard. No deployment can. -->
     <InternalsVisibleTo Include="Obrys.Store.Sqlite.Tests" />
+    <!-- The store's tests restore under a dataset opened with the file shared, to show it refuses to write after the restore (OB-3c5). -->
+    <InternalsVisibleTo Include="Obrys.Store.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />

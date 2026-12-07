@@ -4,6 +4,7 @@
     <Compile Include="OptionExtensions.fs" />
     <Compile Include="AssetCatalogue.fs" />
     <Compile Include="Storage.fs" />
+    <Compile Include="Operations.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Obrys.Domain/Obrys.Domain.fsproj" />
