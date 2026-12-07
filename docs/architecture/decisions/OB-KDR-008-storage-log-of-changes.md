@@ -167,3 +167,15 @@ The questions are those of the sketch `ob-3c-log-of-changes`, named here by thei
 54. **The sequence continues across an epoch**, order is by sequence alone, and `sequence` is unique on its own. The restore command allocates the new epoch and records it outside the database it restores, in a place decided with the restore runbook of answer 22. Question 14.
 55. **OB-3c's restore restores the log alone**, and OB-3e extends it to the file store with the refusal of answer 15. A damaged log refuses to open and names the position. A missing file is refused unless a create command is run. Question 15.
 56. **The rest as the sketch leans.** A cap on an entry's text, its value chosen from OB-3c2's measurement, with a ceiling configuration cannot raise (question 16). A schema migration is an operator's command, never applied at start-up, and bumps the epoch when it rewrites an entry (17). A dataset backed by a log takes only the named operations, and the three older doors stay for a dataset with no log that tests use (18). The store's coined values sit under Obrys's namespace in a module `store` with prefix `obst`, the names the maintainer's to change (19). An import states its quad count and one that cannot is refused for stage then publish, until the file store can count it (20). A plan built outside the lock is a slice of its own, OB-3m (21).
+
+## The file database's package, as read on 2026-12-07
+
+The line answer 37 accepts, for `Obrys.Store.Sqlite` (OB-3c2). Read from the registry's metadata and vulnerability data and from the project's lock file.
+
+| | |
+|---|---|
+| Package | `Microsoft.Data.Sqlite` 10.0.15, published 2026-11-10, MIT, the platform's publisher, Microsoft, on the framework's release schedule |
+| Transitive packages | `Microsoft.Data.Sqlite.Core` 10.0.15, Microsoft, MIT. `SQLitePCLRaw.bundle_e_sqlite3`, `.core`, `.lib.e_sqlite3` and `.provider.e_sqlite3` 2.1.13, published 2026-08-13, Apache-2.0, whose registry author is Eric Sink. `.lib.e_sqlite3` carries the native SQLite library, 3.53.3 on Linux and on Windows, which is public domain |
+| Pins | each `SQLitePCLRaw` package is pinned centrally at 2.1.13, the minimum `Microsoft.Data.Sqlite` 10.0.15 asks for, and a test asserts the native version 3.53.3 (answer 29) |
+
+**Advisory history.** The registry's vulnerability data, as of 2026-12-07, records no advisory against `Microsoft.Data.Sqlite`, `Microsoft.Data.Sqlite.Core`, `SQLitePCLRaw.core`, `.provider.e_sqlite3` or `.bundle_e_sqlite3`. It records one against `SQLitePCLRaw.lib.e_sqlite3` and its Android and iOS forms, GHSA-2m69-gcr7-jv3q, rated high, for versions up to 2.1.11, which the pinned 2.1.13 is outside. We have not read the advisory's text. The native SQLite library has a long history of published advisories of its own, which reach Obrys through the version `SQLitePCLRaw.lib.e_sqlite3` carries, so a new SQLite advisory is answered by moving that pin and the test that asserts the version. The audit of the restore reports nothing for the solution as it stands.

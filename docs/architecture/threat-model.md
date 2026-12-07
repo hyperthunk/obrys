@@ -2,7 +2,7 @@
 
 # Threat model
 
-**Status:** a first proposal, 2026-12-05, for the maintainer's review. Revised 2026-12-06, T5 for the evaluator of OB-4a. It describes the application the foundations plan builds, up to OB-5, and names what later slices are expected to add.
+**Status:** a first proposal, 2026-12-05, for the maintainer's review. Revised 2026-12-06, T5 for the evaluator of OB-4a. Revised 2026-12-07, the log's database file and T15 for OB-3c2. It describes the application the foundations plan builds, up to OB-5, and names what later slices are expected to add.
 
 `AGENTS.md` asks for one document, revised when a slice adds a way in, a store or a kind of principal. A slice that adds one says so in its Validation Pack and changes this document in the same commit.
 
@@ -34,6 +34,7 @@
 | application to store | queries and updates | in process, an in-memory dataset |
 | design time to repository | LATTICE's compilers, their output committed | a regeneration check compares the committed files |
 | the package source and the action host to the build | packages, actions, the SDK | lock files, locked restore, the audit, actions pinned by commit |
+| the log's library to its database file | the log's rows, read back at open and on every read | a SQLite file held exclusively by one process. The library refuses a file that is not the log, a schema at another version and a setting that reads back otherwise, and checks each row's sizes before it reads its bytes. Nothing in the application writes the log yet, which arrives with OB-3c3 |
 | LATTICE's release to the build | ontologies and compilers at a tag | the tag in `lattice.pin`. A tag can be moved, so the commit is recorded beside it |
 
 ## Threats and what answers each
@@ -54,6 +55,7 @@
 | T12 | **Repudiation.** A change cannot be attributed | none in the application | every write carries its principal, cause and time, by the platform rule LATTICE states. Due with the first write path |
 | T13 | **Cross-site request forgery and session theft** | no state-changing request, no session | due with sign-in |
 | T14 | **Generated files that differ from their source** | the regeneration check of OB-KDR-004 | the check does not exist until OB-3 and OB-4 |
+| T15 | **A tampered or hostile log file.** The database file is replaced or edited so a read exhausts memory, decompresses a bomb, or holds rows the store did not write | the open refuses a file whose application identifier, application name or schema version is not the log's, and every setting is read back. A row over a cap is refused before its bytes are read, compressed bytes over their cap are never decompressed, decompression stops one byte past the text's cap, epochs and sequences are checked in order, and the schema is STRICT with `trusted_schema` off, each shown by a test. A second process is refused the file | the log is not tamper-evident. Anyone who can write the file can write a whole row with a matching digest, metadata included. A chain of digests across entries is not designed. The file's permissions are the deployment's, which is not yet modelled |
 
 ## Release conditions this model sets
 
