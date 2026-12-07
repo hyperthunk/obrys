@@ -46,26 +46,26 @@ let tests =
                   let log = Storage.openLog storage |> ok "open the log"
                   let dataset = SparqlEngine.openDataset log Development |> Result.mapError (sprintf "%A") |> ok "open the dataset"
                   let written = Operations.initialise dataset "obrys-0.1.0" "obrys-application" time [ quad "a"; quad "b" ] |> ok "initialise"
-                  Expect.equal (written |> List.map (fun p -> p.Sequence.Value)) [ 1L ] "The content is one batch at sequence 1."
+                  Expect.equal (written |> List.map (fun p -> p.Sequence.Value)) [ 1L; 2L ] "The content is one batch at sequence 1 and its publish at 2."
                   Expect.isError (Operations.initialise dataset "obrys-0.1.0" "obrys-application" time [ quad "c" ]) "A second initialise is refused."
 
                   let captured = Operations.backup log backupPath |> ok "the backup while open"
-                  Expect.equal (captured.Head |> Option.map (fun p -> p.Sequence.Value)) (Some 1L) "The backup holds the head."
+                  Expect.equal (captured.Head |> Option.map (fun p -> p.Sequence.Value)) (Some 2L) "The backup holds the head."
                   Expect.isError (Operations.restore storage operator backupPath time) "A restore is refused while the deployment holds the log."
                   (dataset :> IDisposable).Dispose()
 
                   let restored = Operations.restore storage operator backupPath time |> ok "the restore"
-                  Expect.equal (restored.Epoch.Value, restored.BeganAt.Value) (2L, 2L) "The restore begins epoch 2 at sequence 2."
+                  Expect.equal (restored.Epoch.Value, restored.BeganAt.Value) (2L, 3L) "The restore begins epoch 2 at sequence 3."
                   let again = Operations.restore storage operator backupPath time |> ok "the second restore"
                   Expect.equal again.Epoch.Value 3L "A second restore of the one backup begins epoch 3."
 
                   let stopped = Path.Combine(folder, "stopped.db")
                   let captured = Operations.backupStopped storage stopped |> ok "the backup of a stopped deployment"
-                  Expect.equal (captured.Epoch.Value, captured.Head |> Option.map (fun p -> p.Sequence.Value)) (3L, Some 1L) "The stopped backup holds epoch 3 and the head."
+                  Expect.equal (captured.Epoch.Value, captured.Head |> Option.map (fun p -> p.Sequence.Value)) (3L, Some 2L) "The stopped backup holds epoch 3 and the head."
 
                   match Storage.openDataset storage Development with
                   | Ok reopened ->
-                      Expect.equal (SparqlEngine.position reopened |> Result.map (Option.map (fun p -> p.Epoch.Value, p.Sequence.Value))) (Ok(Some(1L, 1L))) "The replay shows the initialised entry."
+                      Expect.equal (SparqlEngine.position reopened |> Result.map (Option.map (fun p -> p.Epoch.Value, p.Sequence.Value))) (Ok(Some(1L, 2L))) "The replay shows the initialised entries."
                       (reopened :> IDisposable).Dispose()
                   | Error reason -> failtestf "The restored log did not open: %s" reason)
 
