@@ -22,6 +22,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-2a | the skeleton's tests on Expecto and FsCheck 3, a model-based test of the store, and no null across the language boundary | built 2026-12-04 |  |
 | OB-2b | git hooks for the quick checks, installed by one command and in a cloud session | planned |  |
 | OB-2c | skills composed by Вивід from the domains and carried from LATTICE, by the maintainer from a runbook | planned |  |
+| OB-2d | code coverage of the F# and C# code from the test suite, a merged report, a task for it, a run in continuous integration and a threshold that fails the build | building 2026-12-07 | |
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
 | OB-3a | the store on dotNetRDF, with a function of our own in place of one faulty built-in, and a check that refuses what is left | built 2026-12-05 |  |
 | OB-3b | whether the in-memory graph is safe with a writer beside readers | built 2026-12-06 | OB-3a |
