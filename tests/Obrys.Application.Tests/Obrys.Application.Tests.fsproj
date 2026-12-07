@@ -23,5 +23,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Obrys.Application/Obrys.Application.fsproj" />
+    <!-- For the check of public signatures alone, until the application layer composes a deployment's database (OB-KDR-008, answer 42). -->
+    <ProjectReference Include="../../src/Obrys.Store.Sqlite/Obrys.Store.Sqlite.fsproj" />
   </ItemGroup>
 </Project>

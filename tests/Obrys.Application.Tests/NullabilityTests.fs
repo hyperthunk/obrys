@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// OB-KDR-003, addendum, decision 4: no public signature of Obrys.Domain, Obrys.Eligibility, Obrys.Store or Obrys.Application admits null.
+/// OB-KDR-003, addendum, decision 4: no public signature of Obrys.Domain, Obrys.Eligibility, Obrys.Store or Obrys.Application admits null, nor of the log's projects, Obrys.Store.Log and Obrys.Store.Sqlite, which are the store's.
 ///
 /// What the check sees. F# with nullness checking on writes the same nullable metadata as C#, so NullabilityInfoContext reads a parameter, a return value, a property, a field or an event type that is annotated nullable, at any depth of generic arguments and array elements. It also sees a Nullable<T> value type and a type declared with AllowNullLiteral.
 ///
@@ -15,9 +15,11 @@ open Obrys.Application
 open Obrys.Domain
 open Obrys.Eligibility
 open Obrys.Store
+open Obrys.Store.Log
+open Obrys.Store.Sqlite
 
 let private assemblies: Assembly list =
-    [ typeof<Asset>.Assembly; typeof<Decision>.Assembly; typeof<InMemoryAssetStore>.Assembly; typeof<AssetCatalogue>.Assembly ]
+    [ typeof<Asset>.Assembly; typeof<Decision>.Assembly; typeof<InMemoryAssetStore>.Assembly; typeof<AssetCatalogue>.Assembly; typeof<ILog>.Assembly; typeof<SqliteLog.Options>.Assembly ]
 
 let private context = NullabilityInfoContext()
 
@@ -104,7 +106,7 @@ let private findingsFor (t: Type) : string list =
 
     Array.concat [ methods; properties; fields; events; literal ] |> List.ofArray
 
-/// Every finding in the four assemblies.
+/// Every finding in the assemblies.
 let publicSignaturesThatAdmitNull (candidates: Assembly list) : string list =
     candidates
     |> List.collect (fun assembly -> assembly.GetExportedTypes() |> List.ofArray)
@@ -114,15 +116,15 @@ let publicSignaturesThatAdmitNull (candidates: Assembly list) : string list =
 let tests =
     testList
         "Public signatures"
-        [ testCase "none of Obrys.Domain, Obrys.Eligibility, Obrys.Store or Obrys.Application admits null"
+        [ testCase "none of Obrys.Domain, Obrys.Eligibility, Obrys.Store, Obrys.Store.Log, Obrys.Store.Sqlite or Obrys.Application admits null"
           <| fun () ->
               let findings = publicSignaturesThatAdmitNull assemblies
 
               Expect.isEmpty findings (sprintf "These public signatures admit null:\n%s" (String.concat "\n" findings))
 
-          testCase "the check reads the four assemblies and finds members to read"
+          testCase "the check reads the six assemblies and finds members to read"
           <| fun () ->
               // Guards the check against silently reading nothing.
               let types = assemblies |> List.collect (fun a -> List.ofArray (a.GetExportedTypes()))
               Expect.isGreaterThan types.Length 5 "Too few public types were found for the check to mean anything."
-              Expect.containsAll (types |> List.map (fun t -> t.Name)) [ "Asset"; "Decision"; "Evaluation"; "InMemoryAssetStore"; "AssetCatalogue"; "RegisterResult"; "OptionExtensions" ] "A known public type was not found." ]
+              Expect.containsAll (types |> List.map (fun t -> t.Name)) [ "Asset"; "Decision"; "Evaluation"; "InMemoryAssetStore"; "AssetCatalogue"; "RegisterResult"; "OptionExtensions"; "ILog"; "Caps"; "Options" ] "A known public type was not found." ]
