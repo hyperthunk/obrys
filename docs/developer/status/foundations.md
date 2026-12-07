@@ -28,7 +28,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-3c | the log of changes over the database in a single file, its schema, an append that mirrors LATTICE's patch log, and the in-memory graph rebuilt by replay | building 2026-12-07 | OB-3b, the single-file database's package decided, the schema spike |
 | OB-3c1 | the patch type, the canonical serialiser and reader, the digest, the patch rules and the acceptance checks for an IRI and a literal, as pure code | building 2026-12-07 | |
 | OB-3c2 | the log's interface and its SQLite project, the schema, the settings read back, the race guard, the cursor, the caps before the driver and the native version pin | built 2026-12-07 | |
-| OB-3m | a plan built outside the lock, from a copy of the scheme's facts taken under a short read | building 2026-12-07 | |
+| OB-3m | a plan built outside the lock, from a copy of the scheme's facts taken under a short read | built 2026-12-07 | |
 | OB-3d | a snapshot at an entry of the log, and start-up from it with a replay of the entries after it | planned | OB-3c |
 | OB-3e | the files interface over a folder, a file written first and then the entry that names it, and a sweep of orphan files | planned | OB-3c |
 | OB-3f | the log over PostgreSQL, in a project of its own | planned | OB-3c, the PostgreSQL package decided |
