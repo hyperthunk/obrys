@@ -1,0 +1,8 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project>
+  <!-- Imported after each project's own file, so IsTestProject is known here and is not in Directory.Build.props. -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <!-- The coverage extension of the testing platform. It does nothing unless a run asks for it by the coverlet option, as tools/coverage.fsx does (OB-KDR-005, addendum of 2026-12-07, Proposed). A test package, so a source project never takes it. -->
+    <PackageReference Include="coverlet.MTP" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,13 @@
+{
+  "platformOptions": {
+    "Coverlet": {
+      "include": "[Obrys.*]*",
+      "exclude": "[Obrys.*.Tests]*",
+      "excludeByAttribute": "ExcludeFromCodeCoverage,ExcludeFromCodeCoverageAttribute,GeneratedCode,GeneratedCodeAttribute",
+      "excludeByFile": "**/src/Obrys.Web/Program.cs",
+      "excludeAssembliesWithoutSources": "MissingAll",
+      "singleHit": true,
+      "format": "cobertura"
+    }
+  }
+}
