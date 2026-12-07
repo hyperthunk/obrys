@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// The publish's check of staged content made cheaper without changing its result (OB-KDR-008, answer 59). The laws are that the order-independent sum in four 64-bit words gives, for every digest text and every value, the text the sum as one number gave, carries across each word boundary and the modulus included, so a staged graph recorded before the change still publishes.
+/// The publish's check of staged content made cheaper without changing its result (OB-KDR-008, answer 59). The laws are that the order-independent sum in four 64-bit words gives, for every digest text and every value, the text the sum as one number gave, carries across each word boundary and the modulus included, so a staged graph recorded before the change still publishes. And that an acceptance of IRIs that remembers each distinct IRI for one check gives what `acceptIri` gives for every occurrence, remembers no more than its limit, and shares nothing with another check.
 module Obrys.Store.Tests.DigestTests
 
 open System
@@ -12,6 +12,7 @@ open FsCheck
 open FsCheck.FSharp
 open Obrys.Store.Canonical
 open Obrys.Store.Imports
+open Obrys.Store.Terms
 open Obrys.Store.Tests.Generators
 open Obrys.Store.Tests.Datasets
 
@@ -82,6 +83,31 @@ let private sumsArb: Arbitrary<Sums> =
 
     Arb.fromGenShrink (generate, shrinkSums)
 
+/// IRIs drawn from a small pool, so each recurs, made of the empty text, candidates for the acceptance and their variants that share a long prefix with an accepted IRI and are refused: a forbidden character, a dot segment, an upper-case scheme or host, a percent-encoding.
+let private iriPool: string list =
+    let candidates = Gen.sampleWithSeed (Rnd 20261208UL) 10 60 Log.iriCandidate |> List.ofArray
+
+    let variants =
+        [ for base' in [ "https://example.org/obrys/a"; "https://example.org/obrys/abcdefghijklmnopqrstuvwxyz" ] do
+              yield base'
+              yield base' + "/b"
+              yield base' + " b"
+              yield base' + "<"
+              yield base' + "/../b"
+              yield base' + "/./b"
+              yield base' + "%7e"
+              yield base'.ToUpperInvariant()
+              yield "HTTPS" + base'.Substring 5
+              yield base' + "é" ]
+
+    List.distinct ("" :: candidates @ variants)
+
+let private irisArb: Arbitrary<string list> =
+    let shrinkIris (iris: string list) = seq { for index in 0 .. iris.Length - 1 -> iris |> List.removeAt index }
+    Arb.fromGenShrink (Gen.sized (fun size -> Gen.choose (0, 2 * max 1 size) |> Gen.bind (fun count -> Gen.listOfLength count (Gen.elements iriPool))), shrinkIris)
+
+let private distinctAccepted (iris: string list) : int = iris |> List.distinct |> List.filter (fun iri -> Result.isOk (acceptIri iri)) |> List.length
+
 // ---------------------------------------------------------------------------------------------- the tests
 
 [<Tests>]
@@ -134,4 +160,38 @@ let tests =
 
               Expect.throwsT<FormatException> (fun () -> addHashes "zz" [ hash ] |> ignore) "A text that is not hex."
               Expect.throwsT<FormatException> (fun () -> OneNumber.addHashes "zz" [ hash ] |> ignore) "The model refused a text that is not hex too."
-              Expect.throwsT<FormatException> (fun () -> addHashes (String('0', 65)) [ hash ] |> ignore) "A text over 64 digits, which the store never writes." ]
+              Expect.throwsT<FormatException> (fun () -> addHashes (String('0', 65)) [ hash ] |> ignore) "A text over 64 digits, which the store never writes."
+
+          testPropertyWithConfig propertyConfig "an acceptance for one check gives what acceptIri gives for every occurrence, in any order, and remembers no more than its limit" (Prop.forAll irisArb (fun iris ->
+              [ 0; 1; 2; 3; onceLimit ]
+              |> List.forall (fun limit ->
+                  let once = OnceAcceptance limit
+                  let found = iris |> List.map once.Accept
+                  let again = List.rev iris |> List.map once.Accept
+                  found = (iris |> List.map acceptIri) && again = (List.rev iris |> List.map acceptIri) && once.Held = min limit (distinctAccepted iris))
+              |> Prop.label (sprintf "%A" iris)))
+
+          testPropertyWithConfig propertyConfig "two acceptances share nothing, so a table lives for its check alone" (Prop.forAll (Arb.zip (irisArb, irisArb)) (fun (first, second) ->
+              let one = OnceAcceptance onceLimit
+              first |> List.iter (one.Accept >> ignore)
+              let two = OnceAcceptance onceLimit
+              let heldAtStart = two.Held
+              second |> List.iter (two.Accept >> ignore)
+              (heldAtStart = 0 && two.Held = distinctAccepted second && one.Held = distinctAccepted first) |> Prop.label (sprintf "%A then %A" first second)))
+
+          testCase "the pool of IRIs gives both verdicts and refused IRIs that share a long prefix with accepted ones, so the agreement above is not vacuous"
+          <| fun () ->
+              let accepted = iriPool |> List.filter (fun iri -> Result.isOk (acceptIri iri))
+              Expect.isGreaterThan accepted.Length 10 "Accepted."
+              Expect.isGreaterThan (iriPool.Length - accepted.Length) 10 "Refused."
+
+              let sharesPrefix =
+                  iriPool
+                  |> List.filter (fun iri -> Result.isError (acceptIri iri))
+                  |> List.filter (fun refused -> accepted |> List.exists (fun ok -> refused.Length > 30 && ok.StartsWith(refused.Substring(0, 30), StringComparison.Ordinal)))
+
+              Expect.isGreaterThan sharesPrefix.Length 3 "Refused IRIs that share 30 characters with an accepted one."
+
+          testTiers "a dataset's quads accepted through an acceptance for one check are the quads acceptQuad gives" datasetArb (fun quads ->
+              let once = OnceAcceptance onceLimit
+              quads |> List.forall (fun quad -> acceptQuadWith once.Accept quad = acceptQuad quad)) ]

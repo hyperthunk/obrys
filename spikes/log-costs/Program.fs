@@ -905,7 +905,7 @@ let publishRun (folder: string) (count: int) (batch: int) : unit =
     let path = Path.Combine(folder, sprintf "publish-%d.db" count)
     let entries = fill path 10_000 (quadOf Shared) 500
     let dataset = openAt path
-    let seam = { DropNext = false; KeptReference = None; LastHold = TimeSpan.Zero }
+    let seam = { DropNext = false; KeptReference = None; LastHold = TimeSpan.Zero; CheckedIris = None }
     importSeams.Add(dataset, seam)
     let graph = ns + "graph/adopted"
     let tripleAt (n: int) = { (quadOf Shared n).Triple with Subject = Iri(sprintf "%sadopted/%d" ns (n / 10)) }

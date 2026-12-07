@@ -143,6 +143,7 @@ let private ownerAllowed: Set<string> =
         "Obrys.Store.SparqlEngine.refresh"
         "Obrys.Store.SparqlEngine.refusedOr"
         "Obrys.Store.SparqlEngine.replaced"
+        "Obrys.Store.SparqlEngine.stagedQuadsOf"
         "Obrys.Store.SparqlEngine.syntax"
         "Obrys.Store.SparqlEngine.toNode"
         "Obrys.Store.SparqlEngine.toRow"
