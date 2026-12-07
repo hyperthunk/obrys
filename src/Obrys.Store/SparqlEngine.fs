@@ -391,6 +391,23 @@ let private quadsOf (graphs: (string option * IGraph) list) : Result<Quad list, 
 let internal quads (dataset: Dataset) : Result<Quad list, string> =
     read dataset (fun () -> quadsOf (named dataset)) |> Option.defaultValue (Error "the dataset is disposed")
 
+/// One URI object for each of the XML Schema datatypes, made once and shared by every literal of that datatype. A URI is immutable and compares by value, so a literal over a shared one equals and hashes as one over its own, and each saves the object, about 400 bytes once its absolute form has been read (OB-3c6). The table is fixed, so it never grows with what a caller writes.
+let private sharedDatatypes : Map<string, Uri> =
+    [ "string"; "boolean"; "decimal"; "integer"; "double"; "float"; "date"; "time"; "dateTime"; "dateTimeStamp"; "duration"; "dayTimeDuration"; "yearMonthDuration"
+      "gYear"; "gYearMonth"; "gMonth"; "gMonthDay"; "gDay"; "long"; "int"; "short"; "byte"; "nonNegativeInteger"; "positiveInteger"; "nonPositiveInteger"; "negativeInteger"
+      "unsignedLong"; "unsignedInt"; "unsignedShort"; "unsignedByte"; "anyURI"; "hexBinary"; "base64Binary"; "language"; "normalizedString"; "token"; "Name"; "NCName"; "NMTOKEN" ]
+    |> List.map (fun name -> let text = "http://www.w3.org/2001/XMLSchema#" + name in text, Uri text)
+    |> Map.ofList
+
+/// The URI of a literal's datatype, the shared one for an XML Schema datatype, or none where the text is no absolute URI.
+let internal datatypeUri (datatype: string) : Uri option =
+    match Map.tryFind datatype sharedDatatypes with
+    | Some shared -> Some shared
+    | None ->
+        match Uri.TryCreate(datatype, UriKind.Absolute) with
+        | true, NonNull made -> Some made
+        | _ -> None
+
 /// The node a term names, for a lookup, or none where no node of the engine can be made from it, so no stored triple holds it.
 let private toNode (term: Term) : INode option =
     match term with
@@ -401,9 +418,9 @@ let private toNode (term: Term) : INode option =
     | Blank id -> Some(BlankNode id :> INode)
     | Literal(lexical, Some language, _) -> Some(LiteralNode(lexical, language, false) :> INode)
     | Literal(lexical, None, Some datatype) ->
-        match Uri.TryCreate(datatype, UriKind.Absolute) with
-        | true, made -> Some(LiteralNode(lexical, made, false) :> INode)
-        | _ -> None
+        match datatypeUri datatype with
+        | Some made -> Some(LiteralNode(lexical, made, false) :> INode)
+        | None -> None
     | Literal(lexical, None, None) -> Some(LiteralNode(lexical, false) :> INode)
 
 /// Raised by a lookup that meets a stored node with no term, and turned into a fault by `eligibilityPlan`. A node of that kind cannot enter through the store's operations, so it is a fault and never a refusal.

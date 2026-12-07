@@ -479,3 +479,34 @@ let damageTests =
               match replayOf [ Error(Fault "the disk failed") ] None with
               | Error(LogUnreadable(Fault _)) -> ()
               | other -> failtestf "A failing database gave %A." other ]
+
+[<Tests>]
+let datatypeTests =
+    testList
+        "The datatypes literals share"
+        [ testCase "an XML Schema datatype gives one shared URI, another datatype a URI of its own, and a text that is no absolute URI none"
+          <| fun () ->
+              let integer = "http://www.w3.org/2001/XMLSchema#integer"
+              let own = "https://example.org/datatype#money"
+
+              match datatypeUri integer, datatypeUri integer, datatypeUri own, datatypeUri own with
+              | Some one, Some two, Some three, Some four ->
+                  Expect.isTrue (Object.ReferenceEquals(one, two)) "An XML Schema datatype was not shared."
+                  Expect.equal one.AbsoluteUri integer "The shared URI names another datatype."
+                  Expect.isFalse (Object.ReferenceEquals(three, four)) "A datatype outside the table was shared, so the table grows with what callers write."
+                  Expect.equal three four "Two URIs of one datatype differ."
+              | other -> failtestf "A datatype gave no URI: %A." other
+
+              Expect.isNone (datatypeUri "not absolute") "A relative text gave a URI."
+
+          testCase "a literal over a shared datatype equals, hashes and orders as one over its own"
+          <| fun () ->
+              for name in [ "integer"; "decimal"; "boolean"; "date"; "dateTime"; "double"; "gYear"; "anyURI" ] do
+                  let text = "http://www.w3.org/2001/XMLSchema#" + name
+
+                  for lexical in [ "1"; "0.5"; "true"; "2026-12-07"; "x" ] do
+                      let shared = VDS.RDF.LiteralNode(lexical, (datatypeUri text).Value, false)
+                      let own = VDS.RDF.LiteralNode(lexical, Uri text, false)
+                      Expect.isTrue (shared.Equals own && own.Equals shared) (sprintf "%s^^%s differs over a shared URI." lexical name)
+                      Expect.equal (shared.GetHashCode()) (own.GetHashCode()) (sprintf "%s^^%s hashes apart." lexical name)
+                      Expect.equal (shared.CompareTo own) 0 (sprintf "%s^^%s orders apart." lexical name) ]
