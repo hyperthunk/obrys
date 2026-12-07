@@ -340,7 +340,7 @@ let private hierarchyRelation = Obrys.Eligibility.Iri "https://www.nebularis.org
 
 /// The plan for a condition, read from the union of every graph of the dataset, or why there is none (OB-KDR-007, OB-KDR-008 answer 32). Every fact the plan reads is copied under one hold of the read lock, so the plan reads one position of the dataset and never part of a write, and the plan is built from the copy with no lock held, so a write waiting behind it waits for the copy alone (TD-14). The plan holds values of our own, and deciding from it reads the dataset no more.
 ///
-/// The copy is taken by running the plan under the hold until it asks for its scheme's members. Each answer it is given on the way is kept. The scheme is then known, and its members and each member's links of the relation are copied, in both directions, with every fact of the condition, which the plan reads again after the scheme. Each answer is the one the reader over the engine's indexes gives, a fault included, so the plan built from the copy is the plan built under the hold. A plan that asks for no scheme ends inside the hold, as before. A plan that asks its copy for something it does not hold is built again under the lock.
+/// The copy is taken by running the plan under the hold until it asks for its scheme's members. Each answer it is given on the way is kept. The scheme is then known, and the hold keeps the engine's triples of its membership, every link in the dataset of the relation the plan may walk, and every fact of the condition, which the plan reads again after the scheme. The engine's triples are kept as found, by reference, and converted once the lock is released, so each answer is the one the reader over the engine's indexes gives under the hold, a fault included, and the plan built from the copy is the plan built under the hold. A plan that asks for no scheme ends inside the hold, as before. A plan that asks its copy for something it does not hold is built again under the lock.
 let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: Obrys.Eligibility.Term) : Result<Plan, PlanFailure> =
     let seam =
         match planSeams.TryGetValue dataset with
@@ -351,6 +351,11 @@ let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: 
 
     // The copy, written only while the read lock is held and read only after it is released, on this thread alone. Mutable, since it is filled lookup by lookup as the plan asks, and local to this call.
     let copy = System.Collections.Generic.Dictionary<Lookup, Result<Obrys.Eligibility.Term list, string>>()
+
+    // The scheme's part of the copy, the engine's triples as found, so the hold costs the passes of the engine's indexes alone: the scheme read, its membership, and every link of each relation the plan may walk. Local to this call, and never handed out.
+    let schemeRead: Obrys.Eligibility.Term option ref = ref None
+    let membership: VDS.RDF.Triple array ref = ref [||]
+    let links = System.Collections.Generic.Dictionary<Obrys.Eligibility.Term, VDS.RDF.Triple array>()
 
     let underLock () : Result<Plan, PlanFailure> =
         try
@@ -393,18 +398,28 @@ let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: 
             with
             | Unrepresentable reason -> Some(Error(StoreFault reason))
             | SchemeReached scheme ->
-                let members = keep (SubjectsOf(inScheme, scheme)) (fun () -> live.Subjects(inScheme, scheme))
+                let sources = graphs dataset
+                let nodeOf (term: Obrys.Eligibility.Term) = toNode (toStore term)
 
-                // The relation the plan walks is skos:broader or the one its condition names, which the plan has read by now if it walks one.
+                // The scheme's members, as the engine's triples of each graph in the order of the graphs, kept as they are. They are converted and filtered once the lock is released, as the reader over the indexes does under it. A write adds and removes the engine's triples and changes none, so a triple kept here stays as it was read.
+                membership.Value <-
+                    match nodeOf inScheme, nodeOf scheme with
+                    | Some property, Some value -> sources |> List.collect (fun graph -> graph.GetTriplesWithPredicateObject(property, value) |> Seq.toList) |> Array.ofList
+                    | _ -> [||]
+
+                schemeRead.Value <- Some scheme
+
+                // The relation the plan walks is skos:broader or the one its condition names, which the plan has read by now if it walks one. Every link of each in the dataset is kept, by one pass of the engine's index of the predicate. The pass held the lock about 30 ns a link, and a lookup for each member about 5 µs a member (OB-3m's Validation Pack).
                 let named =
                     match copy.TryGetValue(ObjectsOf(condition, hierarchyRelation)) with
                     | true, Ok found -> found
                     | _ -> []
 
                 for relation in broader :: named |> List.distinct do
-                    for concept in members |> Result.defaultValue [] do
-                        keep (ObjectsOf(concept, relation)) (fun () -> live.Objects(concept, relation)) |> ignore
-                        keep (SubjectsOf(relation, concept)) (fun () -> live.Subjects(relation, concept)) |> ignore
+                    links[relation] <-
+                        match nodeOf relation with
+                        | Some node -> sources |> List.collect (fun graph -> graph.GetTriplesWithPredicate node |> Seq.toList) |> Array.ofList
+                        | None -> [||]
 
                 // Every property the condition holds, so any fact of it the plan reads after the scheme is in the copy, and a property it does not hold is known to be empty.
                 match toNode (toStore condition) with
@@ -430,12 +445,75 @@ let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: 
             found.Copied.Set()
             found.Resume.Wait())
 
+        // A triple kept raw, converted as the reader converts it, raising at the first node with no term.
+        let convert (triple: VDS.RDF.Triple) : Triple =
+            match toTriple triple with
+            | Ok found -> found
+            | Error reason -> raise (Unrepresentable reason)
+
+        // What the reader over the indexes gives for the triples a lookup found: those whose terms equal the ones asked for, the term picked from each, once each and sorted.
+        let answered (triples: VDS.RDF.Triple array) (matches: Triple -> bool) (pick: Triple -> Term) : Obrys.Eligibility.Term list =
+            triples
+            |> Array.toList
+            |> List.choose (fun triple ->
+                let found = convert triple
+                if matches found then Some(pick found) else None)
+            |> List.map toEligibility
+            |> List.distinct
+            |> List.sort
+
+        // The nodes of the members found, by the engine's equality, which is the equality its indexes look a node up by.
+        let members = System.Collections.Generic.HashSet<INode>(membership.Value |> Seq.map (fun triple -> triple.Subject))
+
+        // Each relation's links that touch a member, by the member's node at each end, in the order they were found. Built on first use, after the lock is released.
+        let indexed = System.Collections.Generic.Dictionary<Obrys.Eligibility.Term, System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>> * System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>>>()
+
+        let byEnd (relation: Obrys.Eligibility.Term) =
+            match indexed.TryGetValue relation with
+            | true, found -> found
+            | _ ->
+                let bySubject = System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>>()
+                let byObject = System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>>()
+
+                let add (index: System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>>) (node: INode) (triple: VDS.RDF.Triple) =
+                    if members.Contains node then
+                        match index.TryGetValue node with
+                        | true, held -> held.Add triple
+                        | _ -> index[node] <- ResizeArray [ triple ]
+
+                for triple in links[relation] do
+                    add bySubject triple.Subject triple
+                    add byObject triple.Object triple
+
+                indexed[relation] <- (bySubject, byObject)
+                bySubject, byObject
+
+        // The links of a relation with a member at one end, as the engine's index of that end and the predicate would find them, or a lookup outside the copy.
+        let linksOf (relation: Obrys.Eligibility.Term) (term: Obrys.Eligibility.Term) (pick: System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>> * System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>> -> System.Collections.Generic.Dictionary<INode, ResizeArray<VDS.RDF.Triple>>) (lookup: Lookup) : VDS.RDF.Triple array =
+            match toNode (toStore term) with
+            | None -> [||]
+            | Some node when members.Contains node ->
+                match (pick (byEnd relation)).TryGetValue node with
+                | true, found -> found.ToArray()
+                | _ -> [||]
+            | Some _ -> raise (NotCopied(sprintf "%A" lookup))
+
         let answer (lookup: Lookup) : Obrys.Eligibility.Term list =
-            match copy.TryGetValue lookup with
-            | true, Ok found -> found
-            | true, Error reason -> raise (Unrepresentable reason)
+            match copy.TryGetValue lookup, lookup with
+            | (true, Ok found), _ -> found
+            | (true, Error reason), _ -> raise (Unrepresentable reason)
+            | _, SubjectsOf(property, value) when property = inScheme && Some value = schemeRead.Value ->
+                let predicate, object = toStore property, toStore value
+                answered membership.Value (fun t -> t.Predicate = predicate && t.Object = object) (fun t -> t.Subject)
+            | _, ObjectsOf(subject, property) when links.ContainsKey property ->
+                let subject', predicate = toStore subject, toStore property
+                answered (linksOf property subject fst lookup) (fun t -> t.Subject = subject' && t.Predicate = predicate) (fun t -> t.Object)
+            | _, SubjectsOf(property, value) when links.ContainsKey property ->
+                let predicate, object = toStore property, toStore value
+                answered (linksOf property value snd lookup) (fun t -> t.Predicate = predicate && t.Object = object) (fun t -> t.Subject)
             | _ ->
                 match lookup with
+                // Every property the condition holds was copied, so one not in the copy holds nothing.
                 | ObjectsOf(subject, _) when subject = condition -> []
                 | _ -> raise (NotCopied(sprintf "%A" lookup))
 

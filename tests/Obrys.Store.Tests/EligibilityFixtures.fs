@@ -277,7 +277,7 @@ let private conditionTriples: Gen<Triple list> =
         let! required = some 2 concept
         let! excluded = some 2 concept
         let! negated = Gen.frequency [ 4, Gen.constant []; 1, Gen.elements [ Literal("true", None, Some(xsd + "boolean")); Literal("false", None, Some(xsd + "boolean")); Literal("yes", None, None) ] |> Gen.map List.singleton ]
-        let! relations = Gen.frequency [ 6, Gen.constant []; 2, Gen.constant [ Iri kind ]; 1, Gen.constant [ Iri(skos + "broader") ]; 1, Gen.constant [ Iri kind; Iri(skos + "broader") ] ]
+        let! relations = Gen.frequency [ 4, Gen.constant []; 3, Gen.constant [ Iri kind ]; 1, Gen.constant [ Iri(skos + "broader") ]; 1, Gen.constant [ Iri kind; Iri(skos + "broader") ] ]
         let! declared = Gen.elements [ true; true; false ]
 
         return
