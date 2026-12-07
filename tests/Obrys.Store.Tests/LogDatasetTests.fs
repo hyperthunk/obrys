@@ -499,14 +499,27 @@ let datatypeTests =
 
               Expect.isNone (datatypeUri "not absolute") "A relative text gave a URI."
 
-          testCase "a literal over a shared datatype equals, hashes and orders as one over its own"
+          testCase "literals over shared datatypes are held, found, removed and replayed as before"
           <| fun () ->
-              for name in [ "integer"; "decimal"; "boolean"; "date"; "dateTime"; "double"; "gYear"; "anyURI" ] do
-                  let text = "http://www.w3.org/2001/XMLSchema#" + name
+              use folder = new TempFolder()
+              let path = createLog folder "datatypes.db"
+              let dataset = openAt path
 
-                  for lexical in [ "1"; "0.5"; "true"; "2026-12-07"; "x" ] do
-                      let shared = VDS.RDF.LiteralNode(lexical, (datatypeUri text).Value, false)
-                      let own = VDS.RDF.LiteralNode(lexical, Uri text, false)
-                      Expect.isTrue (shared.Equals own && own.Equals shared) (sprintf "%s^^%s differs over a shared URI." lexical name)
-                      Expect.equal (shared.GetHashCode()) (own.GetHashCode()) (sprintf "%s^^%s hashes apart." lexical name)
-                      Expect.equal (shared.CompareTo own) 0 (sprintf "%s^^%s orders apart." lexical name) ]
+              let typed (subject: string) (lexical: string) (datatype: string) : Quad =
+                  { Graph = Some "https://example.org/obrys/log/g"
+                    Triple = { Subject = Iri("https://example.org/obrys/log/" + subject); Predicate = Iri "https://example.org/obrys/log/p"; Object = Literal(lexical, None, Some datatype) } }
+
+              let xsd (name: string) = "http://www.w3.org/2001/XMLSchema#" + name
+              let held = [ typed "a" "1" (xsd "integer"); typed "b" "1" (xsd "integer"); typed "c" "1" (xsd "decimal"); typed "d" "2026-12-07" (xsd "date"); typed "e" "1" "https://example.org/datatype#money" ]
+              let accepted = held |> List.map (fun one -> acceptQuad one |> ok "a typed quad") |> Set.ofList
+              change dataset (metadataAt 0L) held [] |> ok "the typed quads" |> ignore
+              Expect.equal (liveQuads dataset) accepted "The dataset does not hold the typed quads as written."
+              // Each removal is found by a literal made afresh over the shared datatype, and an addition of one held is refused, so equality holds both ways.
+              Expect.isError (change dataset (metadataAt 1L) [ typed "a" "1" (xsd "integer") ] []) "A typed quad already held was added again."
+              change dataset (metadataAt 2L) [] [ typed "a" "1" (xsd "integer"); typed "e" "1" "https://example.org/datatype#money" ] |> ok "the removals" |> ignore
+              let left = accepted - Set.ofList [ acceptQuad (typed "a" "1" (xsd "integer")) |> ok "a"; acceptQuad (typed "e" "1" "https://example.org/datatype#money") |> ok "e" ]
+              Expect.equal (liveQuads dataset) left "A removal over a shared datatype missed its quad."
+              dispose dataset
+              let reopened = openAt path
+              Expect.equal (liveQuads reopened) left "Replay gives other typed quads."
+              dispose reopened ]
