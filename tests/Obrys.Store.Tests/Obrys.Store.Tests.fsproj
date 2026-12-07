@@ -32,6 +32,8 @@
     <Compile Include="ConcurrencyTests.fs" />
     <Compile Include="SurfaceTests.fs" />
     <Compile Include="LogCompressionTests.fs" />
+    <Compile Include="CanonicalTests.fs" />
+    <Compile Include="PatchTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />
