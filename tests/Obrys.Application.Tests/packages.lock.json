@@ -180,7 +180,9 @@
         "dependencies": {
           "FSharp.Core": "[10.1.404, )",
           "Obrys.Domain": "[1.0.0, )",
-          "Obrys.Store": "[1.0.0, )"
+          "Obrys.Store": "[1.0.0, )",
+          "Obrys.Store.Log": "[1.0.0, )",
+          "Obrys.Store.Sqlite": "[1.0.0, )"
         }
       },
       "obrys.domain": {

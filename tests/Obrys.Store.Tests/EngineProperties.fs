@@ -10,6 +10,7 @@ open FsCheck.FSharp
 open Obrys.Store
 open Obrys.Store.Check
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.EngineHarness
 open Obrys.Store.Tests.Generators
 

@@ -14,6 +14,7 @@
     <Compile Include="NullabilityTests.fs" />
     <Compile Include="PackageTests.fs" />
     <Compile Include="EligibilityPlanTests.fs" />
+    <Compile Include="StorageTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />
@@ -23,7 +24,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Obrys.Application/Obrys.Application.fsproj" />
-    <!-- For the check of public signatures alone, until the application layer composes a deployment's database (OB-KDR-008, answer 42). -->
+    <!-- For the check of public signatures, and the create command in the storage tests. -->
     <ProjectReference Include="../../src/Obrys.Store.Sqlite/Obrys.Store.Sqlite.fsproj" />
   </ItemGroup>
 </Project>

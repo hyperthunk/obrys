@@ -5,6 +5,7 @@ module internal Obrys.Store.Tests.EngineHarness
 open System
 open System.Text.RegularExpressions
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.SpikeCases
 
 /// The data every case runs over, written by an update that holds no call of the function.

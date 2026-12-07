@@ -9,6 +9,7 @@ open FsCheck.FSharp
 open Obrys.Eligibility
 open Obrys.Store
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.Generators
 
 let private fixture = "https://example.org/obrys/fixture/"
@@ -22,6 +23,7 @@ let private planOn (dataset: Dataset) (context: ResolutionContext) (condition: O
     | Ok plan -> Ok plan
     | Error(EligibilityRefused refusal) -> Error refusal
     | Error(StoreFault reason) -> failtestf "The dataset could not be read: %s" reason
+    | Error(StoreRefused reason) -> failtestf "The store refused to plan: %s" reason
 
 /// One dataset of the fixtures, shared by the examples. No test writes to it.
 let private fixtures: Lazy<Dataset> = lazy (EligibilityFixtures.load ())
@@ -105,22 +107,22 @@ let tests =
           testCase "a plan that walks a relation its condition names is built from a copy that holds that relation's links"
           <| fun () ->
               let named = "https://example.org/obrys/named/"
-              let at (local: string) = SparqlEngine.Iri(named + local)
+              let at (local: string) = Terms.Iri(named + local)
               let skos = "http://www.w3.org/2004/02/skos/core#"
               let elg = "https://www.nebularis.org/neuro-semantic/lattice/eligibility#"
-              let fact (s: SparqlEngine.Term) (p: string) (o: SparqlEngine.Term) : SparqlEngine.Triple = { Subject = s; Predicate = SparqlEngine.Iri p; Object = o }
+              let fact (s: Terms.Term) (p: string) (o: Terms.Term) : Terms.Triple = { Subject = s; Predicate = Terms.Iri p; Object = o }
               let dataset = Dataset.Create()
 
               match
                   addTriples
                       dataset
                       None
-                      [ fact (at "kind") "http://www.w3.org/2000/01/rdf-schema#subPropertyOf" (SparqlEngine.Iri(skos + "broader"))
+                      [ fact (at "kind") "http://www.w3.org/2000/01/rdf-schema#subPropertyOf" (Terms.Iri(skos + "broader"))
                         fact (at "top") (skos + "inScheme") (at "scheme")
                         fact (at "low") (skos + "inScheme") (at "scheme")
                         fact (at "low") (named + "kind") (at "top")
                         fact (at "contract") "https://www.nebularis.org/neuro-semantic/lattice/vocabulary#boundScheme" (at "scheme")
-                        fact (at "condition") (elg + "matchStrategy") (SparqlEngine.Iri(elg + "HierarchicalMatch"))
+                        fact (at "condition") (elg + "matchStrategy") (Terms.Iri(elg + "HierarchicalMatch"))
                         fact (at "condition") (elg + "hierarchyRelation") (at "kind")
                         fact (at "condition") (elg + "constrainedByContract") (at "contract")
                         fact (at "condition") (elg + "requiredConcept") (at "top") ]
@@ -140,11 +142,11 @@ let tests =
           testCase "a term converts to eligibility's terms and back unchanged"
           <| fun () ->
               for term in
-                  [ SparqlEngine.Iri "https://example.org/a"
-                    SparqlEngine.Literal("x", None, None)
-                    SparqlEngine.Literal("x", Some "en", None)
-                    SparqlEngine.Literal("1", None, Some "http://www.w3.org/2001/XMLSchema#integer")
-                    SparqlEngine.Blank "b0" ] do
+                  [ Terms.Iri "https://example.org/a"
+                    Terms.Literal("x", None, None)
+                    Terms.Literal("x", Some "en", None)
+                    Terms.Literal("1", None, Some "http://www.w3.org/2001/XMLSchema#integer")
+                    Terms.Blank "b0" ] do
                   Expect.equal (SparqlEngine.toStore (SparqlEngine.toEligibility term)) term (sprintf "%A" term)
 
           testCase "a plan given does not change after a write, and a new plan sees the write"

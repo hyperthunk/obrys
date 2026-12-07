@@ -5,6 +5,8 @@
     <IsTestProject>true</IsTestProject>
     <OutputType>Exe</OutputType>
     <EnableExpectoTestingPlatformIntegration>true</EnableExpectoTestingPlatformIntegration>
+    <!-- Program.fs is the entry point, so the program can also run as the second process the disposal test starts. It runs the tests as the generated one would. -->
+    <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Repository.fs" />
@@ -34,6 +36,11 @@
     <Compile Include="LogCompressionTests.fs" />
     <Compile Include="CanonicalTests.fs" />
     <Compile Include="PatchTests.fs" />
+    <Compile Include="LogSupport.fs" />
+    <Compile Include="CommitTests.fs" />
+    <Compile Include="LogDatasetModel.fs" />
+    <Compile Include="LogDatasetTests.fs" />
+    <CompileAfter Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />
@@ -45,5 +52,7 @@
     <ProjectReference Include="../../src/Obrys.Store/Obrys.Store.fsproj" />
     <ProjectReference Include="../../src/Obrys.Domain/Obrys.Domain.fsproj" />
     <ProjectReference Include="../../src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Store.Log/Obrys.Store.Log.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Store.Sqlite/Obrys.Store.Sqlite.fsproj" />
   </ItemGroup>
 </Project>

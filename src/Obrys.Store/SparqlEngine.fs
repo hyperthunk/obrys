@@ -5,6 +5,7 @@
 module Obrys.Store.SparqlEngine
 
 open System
+open System.Threading
 open VDS.RDF
 open VDS.RDF.Parsing
 open VDS.RDF.Query
@@ -12,17 +13,9 @@ open VDS.RDF.Query.Datasets
 open VDS.RDF.Update
 open Obrys.Store.Check
 open Obrys.Eligibility
-
-/// An RDF term. A literal's datatype is absent for a simple literal, an xsd:string literal and a language-tagged one.
-type internal Term =
-    | Iri of string
-    | Literal of lexical: string * language: string option * datatype: string option
-    | Blank of string
-
-type internal Triple = { Subject: Term; Predicate: Term; Object: Term }
-
-/// A triple and the graph it is in, which is absent for the default graph.
-type internal Quad = { Graph: string option; Triple: Triple }
+open Obrys.Store.Terms
+open Obrys.Store.Log
+open Obrys.Store.Commit
 
 /// What a query gives. A solution holds the variables that are bound. An unbound variable is absent.
 type internal QueryResult =
@@ -40,50 +33,123 @@ type internal Failure =
     | Refused of reasons: Hit list
     /// The engine raised an RDF exception while evaluating.
     | EvaluationFailed of message: string
+    /// A query to a dataset with a log names an IRI the engine would hold in another form, so it would match that form in silence (OB-KDR-008, answer 40). Nothing ran.
+    | QueryIriRefused of iri: string * reason: string
+    /// A dataset with a log takes only the named operations, and this door is for a dataset with no log (answer 56). Nothing changed.
+    | BackedByLog
+    /// The dataset has been disposed.
+    | DatasetClosed
 
-/// The dataset the engine evaluates over, held in memory. It is opaque outside this module, so the engine's objects and the lock it holds are reached only through the operations below. Several threads may call them on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, accepted for the time being).
+/// Where a dataset with a log stands against its log.
+type internal Health =
+    /// Every append it made was applied.
+    | Healthy
+    /// An append lost a race or met a moved epoch, so the log holds an entry the dataset does not. Every later write is refused until the log is opened again.
+    | Behind of LogFailure
+    /// An apply failed after its append committed, so the log holds an entry the graph does not show. Every later write is refused until the log is opened again, which rebuilds the graph by replay.
+    | Faulted of reason: string
+
+/// The log behind a dataset, and the state of its writes. Each mutable member is written only with the dataset's writer mutex held, and `Head` only with the write lock held as well, so a reader reads it under the read lock.
+[<Sealed>]
+type internal Backing(log: ILog, epoch: Epoch, head: Position option, stamp: Stamp option) =
+    member _.Log = log
+    /// The epoch the dataset was opened in. Every append guards on it (answer 54).
+    member _.Epoch = epoch
+    /// The position of the last entry applied, which readers see.
+    member val Head = head with get, set
+    /// The stamp of the last entry applied.
+    member val Stamp = stamp with get, set
+    member val Health = Health.Healthy with get, set
+
+/// The dataset the engine evaluates over, held in memory, with or without a log behind it. It is opaque outside this module, so the engine's objects and the lock it holds are reached only through the operations below. Several threads may call them on one dataset at once. A write excludes every reader and every other write, and readers run together (OB-KDR-006, addendum of 2026-12-06, accepted for the time being). A dataset with a log is changed by the named operations alone, which append to the log first and apply after (OB-KDR-008, answer 49). Disposing a dataset closes its log and refuses every later operation (answer 12).
 [<NoEquality; NoComparison>]
 type Dataset =
     private
         { Store: TripleStore
           Engine: InMemoryDataset
           // The engine's own lock covers its query and update processors and nothing else, so a merge, a flush and a read of the graphs take none (OB-3b). It refuses recursion, and no operation takes it twice. A lock of the boundary with an imperative library, so mutation is contained here.
-          Gate: System.Threading.ReaderWriterLockSlim }
+          Gate: ReaderWriterLockSlim
+          // The writer mutex, which serialises every write of the dataset with its log append and its disposal. Readers never take it (answer 49).
+          Writer: obj
+          Backing: Backing option
+          // Set once, by disposal, with the writer mutex and the write lock held.
+          mutable Closed: bool }
 
-    /// A new, empty dataset.
-    static member Create() : Dataset =
-        let store = new TripleStore()
-
+    static member private Over(store: TripleStore, backing: Backing option) : Dataset =
         { Store = store
           Engine = new InMemoryDataset(store, false)
-          Gate = new System.Threading.ReaderWriterLockSlim(System.Threading.LockRecursionPolicy.NoRecursion) }
+          Gate = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
+          Writer = obj ()
+          Backing = backing
+          Closed = false }
 
-/// Runs a read with every write held off until it ends. Readers run together.
-let private read (dataset: Dataset) (body: unit -> 'a) : 'a =
-    dataset.Gate.EnterReadLock()
+    /// A new, empty dataset with no log, for the tests and the oracle.
+    static member Create() : Dataset = Dataset.Over(new TripleStore(), None)
 
+    static member internal WithLog(store: TripleStore, backing: Backing) : Dataset = Dataset.Over(store, Some backing)
+
+    /// Closes the log and refuses every later operation with a value. It waits only for an operation already running, which holds a lock it takes, and is idempotent.
+    interface IDisposable with
+        member this.Dispose() =
+            let closedNow =
+                lock this.Writer (fun () ->
+                    if this.Closed then
+                        false
+                    else
+                        this.Gate.EnterWriteLock()
+
+                        try
+                            this.Closed <- true
+                        finally
+                            this.Gate.ExitWriteLock()
+
+                        this.Backing |> Option.iter (fun backing -> backing.Log.Dispose())
+                        true)
+
+            // A thread that read the dataset as open may still be waiting for the lock, and then the lock is left to the collector.
+            if closedNow then
+                try
+                    this.Gate.Dispose()
+                with :? SynchronizationLockException ->
+                    ()
+
+/// Enters one side of the lock, or gives false when the dataset was disposed and its lock with it.
+let private enter (take: unit -> unit) : bool =
     try
-        body ()
-    finally
-        dataset.Gate.ExitReadLock()
+        take ()
+        true
+    with :? ObjectDisposedException ->
+        false
 
-/// Runs a write alone, with no reader and no other write beside it.
-let private write (dataset: Dataset) (body: unit -> 'a) : 'a =
-    dataset.Gate.EnterWriteLock()
+/// Runs a read with every write held off until it ends. Readers run together. None when the dataset is disposed.
+let private read (dataset: Dataset) (body: unit -> 'a) : 'a option =
+    if not (enter dataset.Gate.EnterReadLock) then
+        None
+    else
+        try
+            if dataset.Closed then None else Some(body ())
+        finally
+            dataset.Gate.ExitReadLock()
 
-    try
-        body ()
-    finally
-        dataset.Gate.ExitWriteLock()
+/// Runs a write alone, with no reader and no other write beside it. None when the dataset is disposed.
+let private write (dataset: Dataset) (body: unit -> 'a) : 'a option =
+    if not (enter dataset.Gate.EnterWriteLock) then
+        None
+    else
+        try
+            if dataset.Closed then None else Some(body ())
+        finally
+            dataset.Gate.ExitWriteLock()
 
 /// The dataset's graphs, the default graph and each named one, listed under a lock the caller holds.
 let private graphs (dataset: Dataset) : IGraph list = dataset.Store.Graphs |> Seq.toList
 
 /// Adds a graph's triples to the graph of the same name, or adds the graph where there is none.
-let private merge (dataset: Dataset) (graph: IGraph) : unit =
+let private merge (dataset: Dataset) (graph: IGraph) : bool =
     write dataset (fun () ->
         dataset.Store.Add(graph, true) |> ignore
         dataset.Engine.Flush())
+    |> Option.isSome
 
 let private xsdString = "http://www.w3.org/2001/XMLSchema#string"
 
@@ -181,56 +247,81 @@ let private replaced (text: string) (parse: string -> Result<'parsed, Failure>) 
     | Replacement.SpanMismatch message -> Error(NotReplaced message)
     | Replacement.Replaced(changed, _) -> parse changed
 
-/// Runs a query. The text is replaced, parsed and checked first, and a query the check refuses does not run.
+/// The first IRI a query names that a dataset with a log would refuse, by the IRI tokens of the text as written, before the parser makes any into another form (OB-KDR-008, answer 40, the sketch's section 4). A dataset with no log takes every IRI, as before.
+let private queryIriRefusal (dataset: Dataset) (text: string) : Failure option =
+    match dataset.Backing with
+    | None -> None
+    | Some _ ->
+        match Replacement.iris syntax text with
+        | Error reason -> Some(QueryIriRefused("", reason))
+        | Ok found ->
+            found
+            |> List.tryPick (fun iri ->
+                match Canonical.acceptIri iri with
+                | Ok _ -> None
+                | Error refusal -> Some(QueryIriRefused(iri, Patch.describeTerm refusal)))
+
+/// Runs a query. The text is replaced, parsed and checked first, and a query the check refuses does not run. On a dataset with a log, a query that names an IRI the engine would rewrite is refused before it is parsed.
 let internal runQuery (dataset: Dataset) (text: string) : Result<QueryResult, Failure> =
-    replaced text (fun changed ->
-        parseQuery changed
-        |> Result.bind (fun parsed ->
-            match checkQuery parsed with
-            | [] ->
-                read dataset (fun () ->
-                    try
-                        use processor = new LeviathanQueryProcessor(dataset.Engine)
+    match queryIriRefusal dataset text with
+    | Some refusal -> Error refusal
+    | None ->
+        replaced text (fun changed ->
+            parseQuery changed
+            |> Result.bind (fun parsed ->
+                match checkQuery parsed with
+                | [] ->
+                    read dataset (fun () ->
+                        try
+                            use processor = new LeviathanQueryProcessor(dataset.Engine)
 
-                        processor.ProcessQuery parsed
-                        |> toQueryResult
-                        |> Result.mapError EvaluationFailed
-                    with
-                    | :? RdfParseException as error -> Error(ParseFailed error.Message)
-                    | :? RdfException as error -> Error(EvaluationFailed error.Message))
-            | hits -> Error(Refused hits)))
+                            processor.ProcessQuery parsed
+                            |> toQueryResult
+                            |> Result.mapError EvaluationFailed
+                        with
+                        | :? RdfParseException as error -> Error(ParseFailed error.Message)
+                        | :? RdfException as error -> Error(EvaluationFailed error.Message))
+                    |> Option.defaultValue (Error DatasetClosed)
+                | hits -> Error(Refused hits)))
 
-/// Runs an update. The text is replaced, parsed and checked first, and an update the check refuses does not run. Named writes, one for each kind of change and each with one entry in the log, arrive with OB-3c, where LATTICE's generated operations would later sit, and then replace this for every caller but the tests.
+/// Runs an update on a dataset with no log, which the tests and the oracle use. The text is replaced, parsed and checked first, and an update the check refuses does not run. A dataset with a log refuses it, and is changed by the named operations alone (OB-KDR-008, answer 56).
 let internal runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure> =
-    replaced text (fun changed ->
-        parseUpdate changed
-        |> Result.bind (fun parsed ->
-            match checkUpdate parsed with
-            | [] ->
-                // The flush is inside the write, since the engine's processor releases its own lock before it.
-                write dataset (fun () ->
-                    try
-                        LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
-                        dataset.Engine.Flush()
-                        Ok()
-                    with
-                    | :? RdfParseException as error -> Error(ParseFailed error.Message)
-                    | :? RdfException as error -> Error(EvaluationFailed error.Message))
-            | hits -> Error(Refused hits)))
+    if dataset.Backing.IsSome then
+        Error BackedByLog
+    else
+        replaced text (fun changed ->
+            parseUpdate changed
+            |> Result.bind (fun parsed ->
+                match checkUpdate parsed with
+                | [] ->
+                    // The flush is inside the write, since the engine's processor releases its own lock before it.
+                    write dataset (fun () ->
+                        try
+                            LeviathanUpdateProcessor(dataset.Engine).ProcessCommandSet parsed
+                            dataset.Engine.Flush()
+                            Ok()
+                        with
+                        | :? RdfParseException as error -> Error(ParseFailed error.Message)
+                        | :? RdfException as error -> Error(EvaluationFailed error.Message))
+                    |> Option.defaultValue (Error DatasetClosed)
+                | hits -> Error(Refused hits)))
+
+/// The quads of the graphs given, under a lock the caller holds.
+let private quadsOf (graphs: IGraph list) : Result<Quad list, string> =
+    graphs
+    |> List.collect (fun graph ->
+        let name =
+            match Option.ofObj graph.Name with
+            | None -> None
+            | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
+            | Some other -> Some(string other)
+
+        graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found })))
+    |> all
 
 /// Every quad in the dataset, in no stated order, read whole with no write beside it.
 let internal quads (dataset: Dataset) : Result<Quad list, string> =
-    read dataset (fun () ->
-        graphs dataset
-        |> List.collect (fun graph ->
-            let name =
-                match Option.ofObj graph.Name with
-                | None -> None
-                | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
-                | Some other -> Some(string other)
-
-            graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found }))))
-    |> all
+    read dataset (fun () -> quadsOf (graphs dataset)) |> Option.defaultValue (Error "the dataset is disposed")
 
 /// The node a term names, for a lookup, or none where no node of the engine can be made from it, so no stored triple holds it.
 let private toNode (term: Term) : INode option =
@@ -301,6 +392,8 @@ type PlanFailure =
     | EligibilityRefused of Refusal
     /// The store met a stored node that has no term, which its operations never write.
     | StoreFault of reason: string
+    /// The store refused to plan, since the dataset is disposed, or it has a log and the condition is an IRI the engine would hold in another form (OB-KDR-008, answer 40).
+    | StoreRefused of reason: string
 
 /// A lookup the plan makes through its reader, the key of a plan's copy.
 type private Lookup =
@@ -341,7 +434,19 @@ let private hierarchyRelation = Obrys.Eligibility.Iri "https://www.nebularis.org
 /// The plan for a condition, read from the union of every graph of the dataset, or why there is none (OB-KDR-007, OB-KDR-008 answer 32). Every fact the plan reads is copied under one hold of the read lock, so the plan reads one position of the dataset and never part of a write, and the plan is built from the copy with no lock held, so a write waiting behind it waits for the copy alone (TD-14). The plan holds values of our own, and deciding from it reads the dataset no more.
 ///
 /// The copy is taken by running the plan under the hold until it asks for its scheme's members. Each answer it is given on the way is kept. The scheme is then known, and the hold keeps the engine's triples of its membership, every link in the dataset of the relation the plan may walk, and every fact of the condition, which the plan reads again after the scheme. The engine's triples are kept as found, by reference, and converted once the lock is released, so each answer is the one the reader over the engine's indexes gives under the hold, a fault included, and the plan built from the copy is the plan built under the hold. A plan that asks for no scheme ends inside the hold, as before. A plan that asks its copy for something it does not hold is built again under the lock.
-let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: Obrys.Eligibility.Term) : Result<Plan, PlanFailure> =
+let rec eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: Obrys.Eligibility.Term) : Result<Plan, PlanFailure> =
+    let refusal =
+        match dataset.Backing, condition with
+        | Some _, Obrys.Eligibility.Iri iri ->
+            Canonical.acceptIri iri |> Result.mapError (Patch.describeTerm >> StoreRefused) |> Result.map ignore
+        | _ -> Ok()
+
+    match refusal with
+    | Error refused -> Error refused
+    | Ok() -> planOf dataset context condition
+
+/// The plan of `eligibilityPlan`, once the condition is accepted.
+and private planOf (dataset: Dataset) (context: ResolutionContext) (condition: Obrys.Eligibility.Term) : Result<Plan, PlanFailure> =
     let seam =
         match planSeams.TryGetValue dataset with
         | true, found -> Some found
@@ -363,8 +468,8 @@ let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: 
         with Unrepresentable reason ->
             Error(StoreFault reason)
 
-    // Under the hold. Some result where the plan ended there, none where its copy is taken.
-    let taken: Result<Plan, PlanFailure> option =
+    // Under the hold. Some result where the plan ended there, none where its copy is taken. None outside when the dataset is disposed.
+    let held: Result<Plan, PlanFailure> option option =
         read dataset (fun () ->
             let live = IndexReader(graphs dataset) :> IGraphReader
 
@@ -435,11 +540,12 @@ let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: 
 
                 None)
 
-    match taken with
-    | Some result ->
+    match held with
+    | None -> Error(StoreRefused "the dataset is disposed")
+    | Some(Some result) ->
         count (fun found -> System.Threading.Interlocked.Increment(&found.WithinHold) |> ignore)
         result
-    | None ->
+    | Some None ->
         count (fun found ->
             found.LockHeldAtPause <- dataset.Gate.IsReadLockHeld
             found.Copied.Set()
@@ -532,7 +638,7 @@ let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: 
             Error(StoreFault reason)
         | NotCopied _ ->
             count (fun found -> System.Threading.Interlocked.Increment(&found.Rebuilt) |> ignore)
-            read dataset underLock
+            read dataset underLock |> Option.defaultValue (Error(StoreRefused "the dataset is disposed"))
 
 let private emptyGraph (name: string option) : Result<IGraph, string> =
     try
@@ -542,38 +648,290 @@ let private emptyGraph (name: string option) : Result<IGraph, string> =
     with :? UriFormatException as error ->
         Error error.Message
 
-/// Parses Turtle into a graph of the dataset, the default graph where no name is given, merged with what that graph holds. The text is parsed whole first, so a text the parser refuses adds nothing. Named writes arrive with OB-3c, as for `runUpdate`.
+/// Parses Turtle into a graph of a dataset with no log, the default graph where no name is given, merged with what that graph holds. The text is parsed whole first, so a text the parser refuses adds nothing. A dataset with a log refuses it (OB-KDR-008, answer 56).
 let internal loadTurtle (dataset: Dataset) (graph: string option) (text: string) : Result<unit, Failure> =
-    emptyGraph graph
-    |> Result.mapError ParseFailed
-    |> Result.bind (fun parsed ->
-        parsing (fun () ->
-            use reader = new IO.StringReader(text)
-            TurtleParser().Load(parsed, reader)
-            parsed))
-    |> Result.map (merge dataset)
+    if dataset.Backing.IsSome then
+        Error BackedByLog
+    else
+        emptyGraph graph
+        |> Result.mapError ParseFailed
+        |> Result.bind (fun parsed ->
+            parsing (fun () ->
+                use reader = new IO.StringReader(text)
+                TurtleParser().Load(parsed, reader)
+                parsed))
+        |> Result.bind (fun parsed -> if merge dataset parsed then Ok() else Error DatasetClosed)
 
-/// Adds triples to a graph of the dataset, the default graph where no name is given. Nothing is added if a term cannot be made into a node. Named writes arrive with OB-3c, as for `runUpdate`.
+/// The message `addTriples` gives a dataset with a log.
+let internal backedByLog = "a dataset with a log takes only the named operations"
+
+/// Adds triples to a graph of a dataset with no log, the default graph where no name is given. Nothing is added if a term cannot be made into a node. A dataset with a log refuses it (OB-KDR-008, answer 56).
 let internal addTriples (dataset: Dataset) (graph: string option) (triples: Triple list) : Result<unit, string> =
-    emptyGraph graph
-    |> Result.bind (fun made ->
-        let node (term: Term) : INode =
-            match term with
-            | Iri iri -> made.CreateUriNode(Uri iri)
-            | Blank id -> made.CreateBlankNode id
-            | Literal(lexical, Some language, _) -> made.CreateLiteralNode(lexical, language)
-            | Literal(lexical, None, Some datatype) -> made.CreateLiteralNode(lexical, Uri datatype)
-            | Literal(lexical, None, None) -> made.CreateLiteralNode lexical
+    if dataset.Backing.IsSome then
+        Error backedByLog
+    else
+        emptyGraph graph
+        |> Result.bind (fun made ->
+            let node (term: Term) : INode =
+                match term with
+                | Iri iri -> made.CreateUriNode(Uri iri)
+                | Blank id -> made.CreateBlankNode id
+                | Literal(lexical, Some language, _) -> made.CreateLiteralNode(lexical, language)
+                | Literal(lexical, None, Some datatype) -> made.CreateLiteralNode(lexical, Uri datatype)
+                | Literal(lexical, None, None) -> made.CreateLiteralNode lexical
 
-        try
-            for triple in triples do
-                made.Assert(VDS.RDF.Triple(node triple.Subject, node triple.Predicate, node triple.Object)) |> ignore
+            try
+                for triple in triples do
+                    made.Assert(VDS.RDF.Triple(node triple.Subject, node triple.Predicate, node triple.Object)) |> ignore
 
-            merge dataset made
-            Ok()
-        with
-        | :? UriFormatException as error -> Error error.Message
-        | :? RdfException as error -> Error error.Message)
+                if merge dataset made then Ok() else Error "the dataset is disposed"
+            with
+            | :? UriFormatException as error -> Error error.Message
+            | :? RdfException as error -> Error error.Message)
+
+// ---------------------------------------------------------------------------------------------- a dataset with a log
+
+/// Why a named operation, or a read of the position, gave no result. A refusal says what the caller sent, or the state of the dataset, did not allow it, and nothing changed. A fault says the database or the engine failed.
+type DatasetFailure =
+    /// The dataset has no log, so it takes no named operation.
+    | NotBackedByLog
+    /// The dataset has been disposed.
+    | Closed
+    /// The patch is refused at the door, by a term the store takes no part of, by a rule of a patch, or against the dataset as it stands. The reason names the part and the quad.
+    | PatchRefused of reason: string
+    /// The metadata cannot be written for this entry, for example since the clock is exhausted.
+    | MetadataRefused of reason: string
+    /// The log refused the entry, for example as over a cap. Nothing changed.
+    | LogRefused of LogFailure
+    /// Another writer appended first, or the log's epoch moved. Nothing changed, and the dataset refuses every later write until it is opened again from its log.
+    | LostRace of LogFailure
+    /// An earlier write lost a race, so the dataset is behind its log and refuses writes until it is opened again.
+    | Stale of LogFailure
+    /// An apply failed after its append committed, so the graph does not show an entry the log holds. Every later write is refused until the dataset is opened again from its log.
+    | Faulted of reason: string
+    /// The database failed during the append, and its transaction rolled back. Nothing changed.
+    | LogFault of reason: string
+
+/// Why a dataset could not be opened from its log.
+type OpenFailure =
+    /// No LATTICE release is pinned, so the pack digest holds the value that says so, and the log is opened in development alone (OB-KDR-008, answer 47).
+    | PackNotPinned
+    /// The log failed to give its head, its epoch or a row.
+    | LogUnreadable of LogFailure
+    /// An entry fails a check, at this sequence, for this reason. Nothing is opened (answer 55).
+    | Damaged of sequence: int64 * reason: string
+
+/// A test's view into `change`, registered by a test and by no other code, so an apply that fails after a commit can be shown (the sketch's section 4).
+type internal ApplySeam = { mutable FailNext: bool }
+
+/// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
+let internal applySeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ApplySeam>()
+
+/// The engine's node of a log's term. Every term of a log has passed the acceptance checks, so each makes a node and each IRI is held as written.
+let private logNode (term: Term) : INode =
+    match toNode term with
+    | Some node -> node
+    | None -> invalidOp (sprintf "An accepted term made no node of the engine: %A" term)
+
+let private graphNode (quad: Canonical.LogQuad) : IRefNode = UriNode(Uri quad.Graph.Text) :> IRefNode
+
+let private engineTriple (quad: Canonical.LogQuad) : VDS.RDF.Triple =
+    let triple = (Canonical.toQuad quad).Triple
+    VDS.RDF.Triple(logNode triple.Subject, logNode triple.Predicate, logNode triple.Object)
+
+/// Whether a store holds a quad of a log, under a lock the caller holds or before anyone else holds the store.
+let private holds (store: TripleStore) (quad: Canonical.LogQuad) : bool =
+    let name = graphNode quad
+    store.HasGraph name && store[name].ContainsTriple(engineTriple quad)
+
+/// Applies a patch that obeys the rules against the store, its removed quads taken out and its added ones put in, under a lock the caller holds or before anyone else holds the store.
+let private applyTo (store: TripleStore) (engine: InMemoryDataset) (patch: Patch.Patch) : unit =
+    for quad in patch.Removed do
+        store[graphNode quad].Retract(engineTriple quad) |> ignore
+
+    for quad in patch.Added do
+        let name = graphNode quad
+
+        if not (store.HasGraph name) then
+            store.Add(new Graph(name)) |> ignore
+
+        store[name].Assert(engineTriple quad) |> ignore
+
+    engine.Flush()
+
+/// What replay rebuilt from a log.
+type internal Rebuilt =
+    { RebuiltStore: TripleStore
+      RebuiltEngine: InMemoryDataset
+      RebuiltHead: Position option
+      RebuiltStamp: Stamp option
+      RebuiltEpoch: Epoch }
+
+/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical with every field in its form, its stamp after the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed.
+let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
+    let store = new TripleStore()
+    let engine = new InMemoryDataset(store, false)
+
+    let damaged (sequence: int64) (reason: string) = Error(Damaged(sequence, reason))
+
+    log.Epoch()
+    |> Result.mapError LogUnreadable
+    |> Result.bind (fun epoch ->
+        log.ReadFrom Sequence.first
+        |> Result.mapError LogUnreadable
+        |> Result.bind (fun cursor ->
+            use cursor = cursor
+
+            let rec fold (head: Position option) (stamp: Stamp option) =
+                let expected = head |> Option.map (fun p -> p.Sequence.Value + 1L) |> Option.defaultValue 1L
+
+                match cursor.Next() with
+                | Error(RowMalformed(sequence, reason)) -> damaged sequence reason
+                | Error(TooLarge(field, size, cap)) -> damaged expected (sprintf "its %A is %d bytes, over its cap of %d" field size cap)
+                | Error failure -> Error(LogUnreadable failure)
+                | Ok None -> Ok(head, stamp)
+                | Ok(Some row) ->
+                    let sequence = row.Position.Sequence.Value
+
+                    if sequence <> expected then
+                        damaged sequence (sprintf "the entry at %d follows %d, so an entry is missing" sequence (expected - 1L))
+                    elif row.Position.Epoch.Value > epoch.Value then
+                        damaged sequence (sprintf "its epoch %d is after the log's %d" row.Position.Epoch.Value epoch.Value)
+                    else
+                        match Commit.read row.Entry.Metadata.Text with
+                        | Error reason -> damaged sequence (sprintf "its metadata is refused, %s" reason)
+                        | Ok recorded when stamp |> Option.exists (fun before -> recorded.Stamp <= before) ->
+                            damaged sequence (sprintf "its stamp %s does not rise above the one before it" (Commit.formatStamp recorded.Stamp))
+                        | Ok recorded ->
+                            match Patch.unseal log.Caps row.Entry.Patch row.Entry.Digest with
+                            | Error refusal -> damaged sequence (Patch.describeUnseal refusal)
+                            | Ok patch ->
+                                match Patch.checkAgainst (holds store) patch with
+                                | Error refusal -> damaged sequence (Patch.describe refusal)
+                                | Ok() ->
+                                    applyTo store engine patch
+                                    fold (Some row.Position) (Some recorded.Stamp)
+
+            fold None None
+            |> Result.bind (fun (head, stamp) ->
+                // The cursor ends at the head it met when it was opened, and nothing else writes the log while it is held, so the two agree unless the log is damaged.
+                log.Head()
+                |> Result.mapError LogUnreadable
+                |> Result.bind (fun last ->
+                    if last <> head then
+                        damaged (last |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L) "the log's head is not the last entry read"
+                    else
+                        Ok { RebuiltStore = store; RebuiltEngine = engine; RebuiltHead = head; RebuiltStamp = stamp; RebuiltEpoch = epoch }))))
+
+/// A dataset with no log holding what a replay rebuilt, for the tests that compare a live dataset with a replay of its log.
+let internal ofRebuilt (rebuilt: Rebuilt) : Dataset =
+    let dataset = Dataset.Create()
+    let target = dataset.Store
+
+    for graph in rebuilt.RebuiltStore.Graphs do
+        target.Add(graph, true) |> ignore
+
+    dataset.Engine.Flush()
+    dataset
+
+/// Opens a dataset from its log, replaying every entry with every check, and gives it, or why it was not opened. The dataset owns the log from here, and disposing it closes the log. A log that is refused is disposed. Outside development the log is refused while no LATTICE release is pinned (OB-KDR-008, answer 47).
+let openDataset (log: ILog) (environment: HostEnvironment) : Result<Dataset, OpenFailure> =
+    let opened =
+        match environment with
+        | OutsideDevelopment -> Error PackNotPinned
+        | Development ->
+            rebuild log
+            |> Result.map (fun rebuilt ->
+                Dataset.WithLog(rebuilt.RebuiltStore, Backing(log, rebuilt.RebuiltEpoch, rebuilt.RebuiltHead, rebuilt.RebuiltStamp)))
+
+    if Result.isError opened then
+        log.Dispose()
+
+    opened
+
+/// The position of the last entry readers see, read under the read lock, none for a dataset with no log or an empty one (answer 26).
+let position (dataset: Dataset) : Result<Position option, DatasetFailure> =
+    read dataset (fun () -> dataset.Backing |> Option.bind (fun backing -> backing.Head))
+    |> Option.map Ok
+    |> Option.defaultValue (Error Closed)
+
+/// The named operation `change`. Adds and removes quads of live graphs, as a patch the caller computed against the state it read, under the commit metadata it gives, and gives the position of the entry it wrote, or a refusal as a value (OB-KDR-008, answer 49, the sketch's section 4).
+///
+/// The patch is checked at the door first, every term accepted, every quad in a named graph and the parts disjoint and not both empty. Then, with the writer mutex held, the patch rules are checked against the dataset under the read lock, the entry is appended with no lock of the dataset held, and only on a committed append is the patch applied under the write lock. A lost race or a moved epoch changes nothing and leaves the dataset refusing writes until it is opened again. An apply that fails after the commit marks the dataset faulted.
+let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+    match dataset.Backing with
+    | None -> Error NotBackedByLog
+    | Some backing ->
+        match Patch.ofQuads added removed with
+        | Error refusal -> Error(PatchRefused(Patch.describe refusal))
+        | Ok patch ->
+            lock dataset.Writer (fun () ->
+                match dataset.Closed, backing.Health with
+                | true, _ -> Error Closed
+                | false, Health.Behind failure -> Error(Stale failure)
+                | false, Health.Faulted reason -> Error(Faulted reason)
+                | false, Health.Healthy ->
+                    match Commit.nextStamp metadata.Time backing.Stamp with
+                    | Error reason -> Error(MetadataRefused reason)
+                    | Ok stamp ->
+                        let entry =
+                            LogText.create "metadata" (Commit.write (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamp))
+                            |> Result.mapError LogRefused
+                            |> Result.bind (fun text ->
+                                Patch.seal backing.Log.Caps patch
+                                |> Result.mapError LogRefused
+                                |> Result.map (fun (compressed, digest) -> { Metadata = text; Patch = compressed; Digest = digest }))
+
+                        let checkedAgainst () = read dataset (fun () -> Patch.checkAgainst (holds dataset.Store) patch)
+
+                        match entry with
+                        | Error failure -> Error failure
+                        | Ok entry ->
+                            match checkedAgainst () with
+                            | None -> Error Closed
+                            | Some(Error refusal) -> Error(PatchRefused(Patch.describe refusal))
+                            | Some(Ok()) ->
+                                let expected = { Epoch = backing.Epoch; Head = backing.Head |> Option.map (fun p -> p.Sequence) }
+
+                                match backing.Log.Append(expected, entry) with
+                                | Error(HeadMoved _ as failure)
+                                | Error(EpochMoved _ as failure) ->
+                                    backing.Health <- Health.Behind failure
+                                    Error(LostRace failure)
+                                | Error LogFailure.Closed -> Error Closed
+                                | Error(Fault reason) -> Error(LogFault reason)
+                                | Error failure -> Error(LogRefused failure)
+                                | Ok position ->
+                                    let failNext =
+                                        match applySeams.TryGetValue dataset with
+                                        | true, seam when seam.FailNext ->
+                                            seam.FailNext <- false
+                                            true
+                                        | _ -> false
+
+                                    let applied =
+                                        write dataset (fun () ->
+                                            try
+                                                if failNext then
+                                                    invalidOp "a fault seeded by a test"
+
+                                                applyTo dataset.Store dataset.Engine patch
+                                                backing.Head <- Some position
+                                                Ok()
+                                            with error ->
+                                                Error(sprintf "the apply of the entry at %d failed after its append committed: %s" position.Sequence.Value error.Message))
+
+                                    match applied with
+                                    | Some(Ok()) ->
+                                        backing.Stamp <- Some stamp
+                                        Ok position
+                                    | Some(Error reason) ->
+                                        backing.Health <- Health.Faulted reason
+                                        Error(Faulted reason)
+                                    | None ->
+                                        let reason = sprintf "the dataset was disposed between the append at %d and its apply" position.Sequence.Value
+                                        backing.Health <- Health.Faulted reason
+                                        Error(Faulted reason))
 
 /// The query the probe runs. A constant, never built from a value (PRI-55).
 [<Literal>]

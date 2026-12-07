@@ -5,6 +5,7 @@ module internal Obrys.Store.Tests.EligibilityFixtures
 open FsCheck
 open FsCheck.FSharp
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 
 [<Literal>]
 let prefixes =
