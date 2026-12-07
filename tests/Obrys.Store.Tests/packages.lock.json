@@ -46,9 +46,9 @@
       },
       "FSharp.Core": {
         "type": "Direct",
-        "requested": "[10.1.404, )",
-        "resolved": "10.1.404",
-        "contentHash": "NzyMm8uoa4ULzpQwMcq/4F2zCWGKduuGwxdRSi48kEahNlykKJBUSmb9H/6SFbS0fDd+LqQum0BOkDp8pD8xRg=="
+        "requested": "[11.0.101, )",
+        "resolved": "11.0.101",
+        "contentHash": "XL1wfb0gujXAtnJfO7rYfxKgwufCiT8aOKqGoqKB83oxRAZ9+yiNWXinHO4x9StYuunTl/AH8eERc0hv7UXJVQ=="
       },
       "YoloDev.Expecto.TestSdk": {
         "type": "Direct",
@@ -249,19 +249,19 @@
       "obrys.domain": {
         "type": "Project",
         "dependencies": {
-          "FSharp.Core": "[10.1.404, )"
+          "FSharp.Core": "[11.0.101, )"
         }
       },
       "obrys.eligibility": {
         "type": "Project",
         "dependencies": {
-          "FSharp.Core": "[10.1.404, )"
+          "FSharp.Core": "[11.0.101, )"
         }
       },
       "obrys.store": {
         "type": "Project",
         "dependencies": {
-          "FSharp.Core": "[10.1.404, )",
+          "FSharp.Core": "[11.0.101, )",
           "Obrys.Domain": "[1.0.0, )",
           "Obrys.Eligibility": "[1.0.0, )",
           "Obrys.Store.Log": "[1.0.0, )",
@@ -271,13 +271,13 @@
       "obrys.store.log": {
         "type": "Project",
         "dependencies": {
-          "FSharp.Core": "[10.1.404, )"
+          "FSharp.Core": "[11.0.101, )"
         }
       },
       "obrys.store.sqlite": {
         "type": "Project",
         "dependencies": {
-          "FSharp.Core": "[10.1.404, )",
+          "FSharp.Core": "[11.0.101, )",
           "Microsoft.Data.Sqlite": "[10.0.15, )",
           "Obrys.Store.Log": "[1.0.0, )"
         }
