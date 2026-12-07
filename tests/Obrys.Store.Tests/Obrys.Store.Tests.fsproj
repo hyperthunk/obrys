@@ -40,6 +40,8 @@
     <Compile Include="CommitTests.fs" />
     <Compile Include="LogDatasetModel.fs" />
     <Compile Include="LogDatasetTests.fs" />
+    <Compile Include="ImportModel.fs" />
+    <Compile Include="ImportTests.fs" />
     <CompileAfter Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
