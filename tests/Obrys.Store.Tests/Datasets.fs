@@ -33,11 +33,11 @@ let canonicalQuad (quad: Quad) : Quad = { quad with Triple = canonicalTriple qua
 /// The key under which the engine holds an IRI's node.
 let engineKey (iri: string) : string = Uri(iri).AbsoluteUri
 
-/// Whether the engine's Turtle and SPARQL parsers hold an IRI as it is written. They hold it in its URI form, with characters outside ASCII percent-encoded, the host in lower case, a default port dropped and dot segments removed, where `addTriples` holds it as written. That defect is pinned in `DatasetModelTests` and recorded as technical debt, and the generators give an IRI the parsers rewrite only to writes that do not parse it.
+/// Whether the engine's Turtle and SPARQL parsers hold an IRI as it is written. They hold it in its URI form, with characters outside ASCII percent-encoded, the host in lower case, a default port dropped and dot segments removed, where `addTriples` holds it as written. That defect is pinned in `DatasetModelTests` and recorded as technical debt, and the generators give an IRI the parsers rewrite only to writes that do not parse it. The predicate is the store's own, which the log's acceptance check uses (answer 40).
 let parserStable (term: Term) : bool =
     match term with
-    | Iri iri -> engineKey iri = iri
-    | Literal(_, None, Some datatype) -> engineKey datatype = datatype
+    | Iri iri -> Obrys.Store.Canonical.heldAsWritten iri
+    | Literal(_, None, Some datatype) -> Obrys.Store.Canonical.heldAsWritten datatype
     | _ -> true
 
 /// The blank nodes a triple names.
@@ -436,3 +436,118 @@ module Classes =
               "an awkward lexical form"
           if terms |> List.exists languageCase then
               "a language tag in capitals" ]
+
+// ---------------------------------------------------------------------------------------------- the log's quads
+
+/// Generated quads for the log (OB-KDR-008, answers 43 and 44). They come from the same vocabulary as a dataset, less what the log refuses, so no blank node, no default graph and no IRI the engine would rewrite. The datasets above keep all three, since a dataset with no log is still written with them.
+module Log =
+    open Obrys.Store.Canonical
+
+    /// Lexical forms where the order of UTF-16 code units and the order of UTF-8 bytes disagree, a character between U+E000 and U+FFFF beside an astral one, with the same text before each so the two lines differ only there.
+    let orderLexical: string list = [ "a"; "a�"; "a￿"; "a😀"; "a\U0010FFFD"; ""; "😀" ]
+
+    /// A quad the log accepts, or a failure of the test that drew it.
+    let accepted (quad: Quad) : LogQuad =
+        match acceptQuad quad with
+        | Ok found -> found
+        | Error refusal -> failwithf "The generator made a quad the log refuses (%A): %A" refusal quad
+
+    let private acceptable (term: Term) : bool =
+        match acceptObject term with
+        | Ok _ -> true
+        | Error _ -> false
+
+    /// The vocabulary less what the log refuses, with the lexical forms whose order matters added to its literals.
+    let vocabulary (vocabulary: Vocabulary) : Vocabulary =
+        let keep (terms: Term list) (fallback: string) =
+            match List.filter acceptable terms with
+            | [] -> [ Iri(ns + fallback) ]
+            | found -> found
+
+        { Iris = keep vocabulary.Iris "log/t"
+          Predicates = keep vocabulary.Predicates "log/p"
+          Literals = (vocabulary.Literals |> List.filter acceptable) @ (orderLexical |> List.map (fun lexical -> Literal(lexical, None, None))) @ [ Literal("a", Some "EN", None); Literal("a😀", None, Some(xsd + "string")) ]
+          Graphs =
+            match vocabulary.Graphs |> List.filter (fun graph -> acceptable (Iri graph)) with
+            | [] -> [ ns + "log/graph" ]
+            | found -> found }
+
+    /// A quad of a log's vocabulary, in a named graph.
+    let quadOf (vocabulary: Vocabulary) : Gen<LogQuad> =
+        Gen.zip (tripleOf vocabulary "log" 0) (Gen.elements vocabulary.Graphs)
+        |> Gen.map (fun (triple, graph) -> accepted { Graph = Some graph; Triple = triple })
+
+    /// A set of quads and a patch over it that obeys the rules, as the lists a caller would give, in no order.
+    type Case = { State: LogQuad list; Added: LogQuad list; Removed: LogQuad list; Fresh: LogQuad list }
+
+    /// A quad no vocabulary makes, numbered, for a patch that would otherwise be empty.
+    let unique (index: int) : LogQuad =
+        accepted { Graph = Some(ns + "log/graph"); Triple = { Subject = Iri(sprintf "%slog/unique/%d" ns index); Predicate = Iri(ns + "log/p"); Object = Literal("unique", None, None) } }
+
+    let caseGen: Gen<Case> =
+        gen {
+            let! count = quadCount
+            let! words = vocabularyFor count |> Gen.map vocabulary
+            let! state = Gen.listOfLength count (quadOf words) |> Gen.map List.distinct
+            let inState = Set.ofList state
+            let! removeShare = Gen.elements [ 0; 10; 50; 100 ]
+            let! removed = state |> List.map (fun quad -> Gen.choose (1, 100) |> Gen.map (fun roll -> if roll <= removeShare then Some quad else None)) |> Gen.sequenceToList |> Gen.map (List.choose id)
+            let! candidates = Gen.listOfLength (count / 2 + 2) (quadOf words)
+            let fresh = candidates |> List.filter (inState.Contains >> not) |> List.distinct
+            let! addShare = Gen.elements [ 0; 50; 100 ]
+            let! added = fresh |> List.map (fun quad -> Gen.choose (1, 100) |> Gen.map (fun roll -> if roll <= addShare then Some quad else None)) |> Gen.sequenceToList |> Gen.map (List.choose id)
+            let added = if List.isEmpty added && List.isEmpty removed then [ unique 0 ] else added
+            let! addedOrder = Gen.shuffle (List.toArray added)
+            let! removedOrder = Gen.shuffle (List.toArray removed)
+            let spare = fresh |> List.filter (fun quad -> not (List.contains quad added))
+            return { State = state; Added = List.ofArray addedOrder; Removed = List.ofArray removedOrder; Fresh = (if List.isEmpty spare then [ unique 1 ] else spare) }
+        }
+
+    /// Drops added and removed quads, then quads of the state that no part names, so a failure is reported as a short case. Every step keeps at least one quad in a part and the rules obeyed.
+    let shrinkCase (case: Case) : Case seq =
+        let valid (next: Case) = not (List.isEmpty next.Added && List.isEmpty next.Removed)
+
+        seq {
+            for added in Seq.append (dropRuns case.Added) (if List.length case.Added <= 64 then Seq.init (List.length case.Added) (fun index -> without index case.Added) else Seq.empty) do
+                yield { case with Added = added }
+
+            for removed in Seq.append (dropRuns case.Removed) (if List.length case.Removed <= 64 then Seq.init (List.length case.Removed) (fun index -> without index case.Removed) else Seq.empty) do
+                yield { case with Removed = removed }
+
+            let named = Set.ofList case.Removed
+            let idle = case.State |> List.filter (named.Contains >> not)
+
+            if not (List.isEmpty idle) then
+                yield { case with State = List.filter named.Contains case.State }
+
+            for index in 0 .. min 15 (List.length idle - 1) do
+                let dropped = idle[index]
+                yield { case with State = List.filter ((<>) dropped) case.State }
+
+            if List.length case.Fresh > 1 then
+                yield { case with Fresh = List.truncate 1 case.Fresh }
+        }
+        |> Seq.filter valid
+
+    let caseArb: Arbitrary<Case> = Arb.fromGenShrink (caseGen, shrinkCase)
+
+    /// Candidate IRIs for the check that agrees with the engine. Most are refused, and those accepted must each be a node of their own to the engine. The parts are the ones that the platform's URI type rewrites or compares loosely: the case of a scheme, a host and a percent-encoding, a default or an empty port, dot segments, user information, an empty path, a query and a fragment, and characters outside ASCII.
+    let iriCandidate: Gen<string> =
+        let pick (items: string list) = Gen.elements items
+
+        gen {
+            let! scheme = pick [ "https"; "http"; "HTTPS"; "urn"; "ftp"; "file"; "mailto" ]
+            let! host = pick [ "example.org"; "EXAMPLE.org"; "Example.Org"; "example.org."; "user@example.org"; "127.0.0.1"; "[::1]"; "xn--bcher-kva.example"; "bücher.example"; "" ]
+            let! port = pick [ ""; ""; ":443"; ":80"; ":8443"; ":"; ":0080" ]
+            let! segments = Gen.listOfLength 3 (pick [ "a"; "A"; "."; ".."; ""; "%7e"; "%7E"; "~"; "%41"; "%2f"; "%2F"; "%20"; "é"; "a:b"; "a;b"; "a,b"; "a=b"; "a+b"; "a!b"; "a$b"; "a'b"; "a(b)"; "a*b"; "%"; "%zz" ])
+            let! segmentCount = Gen.choose (0, 3)
+            let! query = pick [ ""; ""; "?"; "?x=1"; "?X=1"; "?x=%41"; "?x=a b" ]
+            let! fragment = pick [ ""; ""; "#"; "#f"; "#F"; "#%41"; "#a#b" ]
+            let path = segments |> List.truncate segmentCount |> List.map (fun segment -> "/" + segment) |> String.concat ""
+
+            return
+                match scheme with
+                | "urn" -> "urn:example:" + (segments |> List.truncate (max 1 segmentCount) |> String.concat ":") + fragment
+                | "mailto" -> "mailto:" + host
+                | _ -> scheme + "://" + host + port + path + query + fragment
+        }
