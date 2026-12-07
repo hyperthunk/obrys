@@ -10,7 +10,7 @@
 /// ```
 ///
 /// It is written atomically, to a file beside it that is flushed to the disk and then renamed over it, so a reader finds the old record or the new one and never a part of either. The rename itself is not flushed, since the framework has no call that flushes a folder, so a power failure just after a restore can leave the older record in place. The restore then finds the record behind the log's epoch and refuses (the runbook says what to do).
-module Obrys.Store.Sqlite.EpochFile
+module internal Obrys.Store.Sqlite.EpochFile
 
 open System
 open System.Globalization
