@@ -96,6 +96,12 @@
           "FSharp.Core": "[10.1.404, )"
         }
       },
+      "obrys.store.log": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )"
+        }
+      },
       "AngleSharp": {
         "type": "CentralTransitive",
         "requested": "[1.11.0, )",
