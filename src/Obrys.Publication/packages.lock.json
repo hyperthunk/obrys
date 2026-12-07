@@ -89,7 +89,14 @@
           "FSharp.Core": "[10.1.404, )",
           "Obrys.Domain": "[1.0.0, )",
           "Obrys.Eligibility": "[1.0.0, )",
+          "Obrys.Store.Log": "[1.0.0, )",
           "dotNetRdf.Core": "[3.5.2, )"
+        }
+      },
+      "obrys.store.log": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.404, )"
         }
       },
       "AngleSharp": {

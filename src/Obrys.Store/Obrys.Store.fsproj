@@ -6,6 +6,7 @@
     <Compile Include="Replacement.fs" />
     <Compile Include="Check.fs" />
     <Compile Include="SparqlEngine.fs" />
+    <Compile Include="LogCompression.fs" />
   </ItemGroup>
   <ItemGroup>
     <!-- The engine module is internal. The tests of it see it through this, and the public surface stays as it was. -->
@@ -17,5 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="../Obrys.Domain/Obrys.Domain.fsproj" />
     <ProjectReference Include="../Obrys.Eligibility/Obrys.Eligibility.fsproj" />
+    <!-- The log's interface, which a deployment's database project implements (OB-KDR-008, answer 42). The store references no database project. -->
+    <ProjectReference Include="../Obrys.Store.Log/Obrys.Store.Log.fsproj" />
   </ItemGroup>
 </Project>

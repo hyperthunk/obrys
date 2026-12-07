@@ -1,0 +1,34 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <EnableExpectoTestingPlatformIntegration>true</EnableExpectoTestingPlatformIntegration>
+    <!-- Program.fs is the entry point, so the program can also run as the second process the isolation tests start. It runs the tests as the generated one would. -->
+    <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Support.fs" />
+    <Compile Include="Generators.fs" />
+    <Compile Include="LogModel.fs" />
+    <Compile Include="ModelTests.fs" />
+    <Compile Include="GuardTests.fs" />
+    <Compile Include="IsolationTests.fs" />
+    <Compile Include="OpenTests.fs" />
+    <Compile Include="CapsTests.fs" />
+    <Compile Include="PinTests.fs" />
+    <!-- After the generated extensions, as the testing platform asks of an entry point of our own in F#. -->
+    <CompileAfter Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Expecto" />
+    <PackageReference Include="Expecto.FsCheck" />
+    <PackageReference Include="FsCheck" />
+    <PackageReference Include="YoloDev.Expecto.TestSdk" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Obrys.Store.Sqlite/Obrys.Store.Sqlite.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Store.Log/Obrys.Store.Log.fsproj" />
+  </ItemGroup>
+</Project>

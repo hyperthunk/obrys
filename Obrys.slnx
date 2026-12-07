@@ -6,6 +6,8 @@
     <Project Path="src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
     <Project Path="src/Obrys.Publication/Obrys.Publication.csproj" />
     <Project Path="src/Obrys.Store/Obrys.Store.fsproj" />
+    <Project Path="src/Obrys.Store.Log/Obrys.Store.Log.fsproj" />
+    <Project Path="src/Obrys.Store.Sqlite/Obrys.Store.Sqlite.fsproj" />
     <Project Path="src/Obrys.Web/Obrys.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -14,6 +16,8 @@
     <Project Path="tests/Obrys.Eligibility.Tests/Obrys.Eligibility.Tests.fsproj" />
     <Project Path="tests/Obrys.Publication.Tests/Obrys.Publication.Tests.csproj" />
     <Project Path="tests/Obrys.Store.Tests/Obrys.Store.Tests.fsproj" />
+    <Project Path="tests/Obrys.Store.Log.Tests/Obrys.Store.Log.Tests.fsproj" />
+    <Project Path="tests/Obrys.Store.Sqlite.Tests/Obrys.Store.Sqlite.Tests.fsproj" />
     <Project Path="tests/Obrys.Web.Tests/Obrys.Web.Tests.csproj" />
   </Folder>
 </Solution>

@@ -31,6 +31,7 @@
     <Compile Include="DatasetGeneratorTests.fs" />
     <Compile Include="ConcurrencyTests.fs" />
     <Compile Include="SurfaceTests.fs" />
+    <Compile Include="LogCompressionTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />

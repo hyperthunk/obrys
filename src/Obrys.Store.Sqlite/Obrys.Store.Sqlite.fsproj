@@ -1,0 +1,19 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- The log over SQLite, through Microsoft.Data.Sqlite and plain ADO.NET (OB-KDR-008, answers 37 and 42). It references the log's interface and no other project, so it never sees the engine. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Schema.fs" />
+    <Compile Include="Settings.fs" />
+    <Compile Include="SqliteLog.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The tests open a log with the file shared, to race two connections and two processes at the guard. No deployment can. -->
+    <InternalsVisibleTo Include="Obrys.Store.Sqlite.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Obrys.Store.Log/Obrys.Store.Log.fsproj" />
+  </ItemGroup>
+</Project>

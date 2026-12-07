@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// OB-KDR-006, decision 1: the RDF library is referenced by Obrys.Store alone, and no other project names a type of it, so the engine can be replaced behind the store.
+/// OB-KDR-006, decision 1: the RDF library is referenced by Obrys.Store alone, and no other project names a type of it, so the engine can be replaced behind the store. OB-KDR-008, answer 42: the log's interface references nothing, a database project references the interface alone and never sees the engine, and the store references no database project.
 module Obrys.Store.Tests.LayerTests
 
 open System
@@ -78,6 +78,92 @@ let eligibilityLayerFindings (files: string list) : string list =
             [ sprintf "%s references Obrys.Eligibility" name ]
         else
             [])
+
+// ---------------------------------------------------------------------------------------------- the log's projects
+
+/// The project of the log's interface.
+let private logProject = "Obrys.Store.Log"
+
+/// A database project is named for its database under the store, and is not the store or the interface.
+let private isDatabaseProject (name: string) : bool =
+    name.StartsWith("Obrys.Store.", StringComparison.Ordinal) && name <> logProject && not (name.EndsWith(".Tests", StringComparison.Ordinal))
+
+/// The data namespaces a source file names when it uses a database driver. Each is built from parts so that this file does not hold it.
+let private dataNamespaces = [ "Microsoft" + "." + "Data"; "System" + "." + "Data" + "." + "Common" ]
+
+/// The folders whose files may name a database driver, a database project's and its tests'.
+let private mayNameDriver (file: string) : bool =
+    let relative = Path.GetRelativePath(root, file).Replace('\\', '/')
+    let parts = relative.Split '/'
+    parts.Length > 1 && isDatabaseProject (parts[1].Replace(".Tests", ""))
+
+let private sourceProjects: string list =
+    projectFiles |> List.filter (fun file -> file.StartsWith(Path.Combine(root, "src") + string Path.DirectorySeparatorChar, StringComparison.Ordinal))
+
+/// Each break of the layer rules for the log's projects among the source projects.
+let logLayerFindings (files: string list) : string list =
+    files
+    |> List.collect (fun file ->
+        let name = Path.GetFileNameWithoutExtension file |> Option.ofObj |> Option.defaultValue ""
+        let projects = projectsOf file
+        let packages = packagesOf file
+
+        [ if name = logProject then
+              yield! projects |> List.map (sprintf "%s references the project %s" logProject)
+              yield! packages |> List.map (sprintf "%s references the package %s" logProject)
+          if isDatabaseProject name then
+              if projects <> [ logProject ] then
+                  yield sprintf "%s references the projects %A, where it may reference %s alone" name projects logProject
+          if name = "Obrys.Store" then
+              yield! projects |> List.filter isDatabaseProject |> List.map (sprintf "Obrys.Store references the database project %s")
+          if not (isDatabaseProject name) then
+              yield!
+                  packages
+                  |> List.filter (fun id -> id.StartsWith(dataNamespaces.Head + ".", StringComparison.OrdinalIgnoreCase) || id.StartsWith("Npgsql", StringComparison.OrdinalIgnoreCase))
+                  |> List.map (sprintf "%s references the database package %s" name) ])
+
+/// Each source file outside a database project and its tests that names a database driver's namespace.
+let sourceFilesOutsideTheDatabaseProjectsThatNameADriver (files: string list) : string list =
+    files
+    |> List.filter (fun file -> not (mayNameDriver file))
+    |> List.filter (fun file ->
+        let text = File.ReadAllText file
+        dataNamespaces |> List.exists (fun needle -> text.Contains(needle, StringComparison.Ordinal)))
+    |> List.map (fun file -> Path.GetRelativePath(root, file))
+
+[<Tests>]
+let logTests =
+    testList
+        "The log's projects keep their layers"
+        [ testCase "the interface references nothing, a database project references the interface alone, the store references no database project, and only a database project references a database package"
+          <| fun () ->
+              let findings = logLayerFindings sourceProjects
+              Expect.isEmpty findings (sprintf "The layer rules for the log are broken:\n%s" (String.concat "\n" findings))
+              let names = sourceProjects |> List.map (fun file -> Path.GetFileNameWithoutExtension file |> Option.ofObj |> Option.defaultValue "")
+              Expect.contains names logProject "The interface's project was not found, so the check read the wrong files."
+              Expect.contains names "Obrys.Store.Sqlite" "The SQLite project was not found, so the check read the wrong files."
+              let sqlite = sourceProjects |> List.find (fun file -> Path.GetFileNameWithoutExtension file = "Obrys.Store.Sqlite")
+              Expect.equal (packagesOf sqlite) [ dataNamespaces.Head + ".Sqlite" ] "The SQLite project references its driver and no other package."
+
+          testCase "no source file outside a database project and its tests names a database driver's namespace"
+          <| fun () ->
+              let findings = sourceFilesOutsideTheDatabaseProjectsThatNameADriver sourceFiles
+              Expect.isEmpty findings (sprintf "A source file outside the database projects names a driver:\n%s" (String.concat "\n" findings))
+              Expect.isTrue (sourceFiles |> List.exists mayNameDriver) "No file of a database project was found, so the check exempted nothing it should."
+              let schema = Path.Combine(root, "src", "Obrys.Store.Sqlite", "SqliteLog.fs")
+              Expect.isTrue (File.ReadAllText(schema).Contains(dataNamespaces.Head, StringComparison.Ordinal)) "The SQLite project's own module does not name its driver, so the needle is wrong."
+
+          testCase "the interface's lock file resolves FSharp.Core alone, and the SQLite project's resolves no package of the engine"
+          <| fun () ->
+              let lockedIn (project: string) =
+                  use document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "src", project, "packages.lock.json")))
+                  [ for package in document.RootElement.GetProperty("dependencies").GetProperty("net10.0").EnumerateObject() -> package.Name ]
+
+              Expect.equal (lockedIn logProject) [ "FSharp.Core" ] "The interface resolves a package beyond FSharp.Core."
+
+              Expect.isEmpty
+                  (lockedIn "Obrys.Store.Sqlite" |> List.filter (fun id -> id.StartsWith(libraryPrefix, StringComparison.OrdinalIgnoreCase) || id.StartsWith("obrys.store", StringComparison.OrdinalIgnoreCase) && id <> "obrys.store.log"))
+                  "The SQLite project sees the engine or the store." ]
 
 [<Tests>]
 let tests =

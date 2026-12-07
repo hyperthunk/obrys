@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- The log's interface, its row and position types and its refusals (OB-KDR-008, answer 42). It references no package but FSharp.Core and no project, so a database project that references it never sees the engine. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Log.fs" />
+  </ItemGroup>
+</Project>
