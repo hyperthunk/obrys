@@ -144,7 +144,7 @@ let metadataTests =
                     "format as text", swap "\"format\":1" "\"format\":\"1\""
                     "another profile", swap "noProfileDeclared" "someProfile"
                     "another pack", swap "noPackPinned" "somePack"
-                    "another kind", swap "#change" "#publish"
+                    "another kind", swap "#change" "#kindNotWritten"
                     "a malformed stamp", swap ":0000:obst-single" ":000:obst-single"
                     "a time with an offset", swap "Z\"}" "+00:00\"}"
                     "a time to the second", swap ".0000000Z" "Z"

@@ -322,6 +322,7 @@ let private runOn (dataset: Dataset) (model: Model) (command: Command) : string 
             | Error(EligibilityRefused refusal) -> Error refusal
             | Error(StoreFault reason) -> failwithf "The store met a node with no term: %s" reason
             | Error(StoreRefused reason) -> failwithf "The store refused to plan: %s" reason
+            | Error(ImportInPlaceOpen graph) -> failwithf "The store refused to plan while an import in place is open on %s" graph
 
         let expected = modelPlan (step model command) case.Condition
 

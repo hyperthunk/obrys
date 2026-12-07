@@ -16,6 +16,7 @@ open Obrys.Eligibility
 open Obrys.Store.Terms
 open Obrys.Store.Log
 open Obrys.Store.Commit
+open Obrys.Store.Imports
 
 /// What a query gives. A solution holds the variables that are bound. An unbound variable is absent.
 type internal QueryResult =
@@ -49,9 +50,62 @@ type internal Health =
     /// An apply failed after its append committed, so the log holds an entry the graph does not show. Every later write is refused until the log is opened again, which rebuilds the graph by replay.
     | Faulted of reason: string
 
-/// The log behind a dataset, and the state of its writes. Each mutable member is written only with the dataset's writer mutex held, and `Head` only with the write lock held as well, so a reader reads it under the read lock.
+/// The graphs readers of a dataset with a log see, each under its logical name, and none that is not live (OB-KDR-008, answer 50). The engine evaluates over a store of this collection, so a query, the plan's reader and `quads` see the same graphs. A graph object is the one the dataset's store holds, so nothing is copied. Its entries are replaced whole under the write lock and read under the read lock. It takes no graph from the engine, since a write goes to the dataset's own store.
+[<Sealed>]
+type internal LiveView() =
+    inherit BaseGraphCollection()
+    // Replaced whole under the write lock, so a reader under the read lock sees one state. The key is the logical name, empty for the default graph.
+    let mutable entries: Collections.Generic.Dictionary<string, IGraph> = Collections.Generic.Dictionary()
+
+    // The engine names the default graph by a null node or URI, so this boundary meets one. It is contained here.
+    let keyOf (name: IRefNode) : string =
+        match box name with
+        | null -> ""
+        | :? IUriNode as iri -> iri.Uri.OriginalString
+        | other -> string other
+
+    let keyOfUri (uri: Uri) : string =
+        match box uri with
+        | null -> ""
+        | _ -> uri.OriginalString
+
+    let nameOf (key: string) : IRefNode = if key = "" then Unchecked.defaultof<IRefNode> else UriNode(Uri key) :> IRefNode
+
+    /// The graphs readers see, each with its logical name, none for the default graph.
+    member _.Named: (string option * IGraph) list =
+        entries |> Seq.map (fun pair -> (if pair.Key = "" then None else Some pair.Key), pair.Value) |> Seq.toList
+
+    member internal _.Replace(next: (string option * IGraph) seq) =
+        let made = Collections.Generic.Dictionary<string, IGraph>()
+
+        for name, graph in next do
+            made[Option.defaultValue "" name] <- graph
+
+        entries <- made
+
+    override _.Contains(name: IRefNode) = entries.ContainsKey(keyOf name)
+    override _.Contains(uri: Uri) = entries.ContainsKey(keyOfUri uri)
+    override _.Add(_: IGraph, _: bool) = false
+    override _.Remove(_: IRefNode) = false
+    override _.Remove(_: Uri) = false
+    override _.Count = entries.Count
+    override _.GraphNames = entries.Keys |> Seq.map nameOf |> Seq.toList :> seq<IRefNode>
+    override _.GraphUris = entries.Keys |> Seq.map (fun key -> if key = "" then Unchecked.defaultof<Uri> else Uri key) |> Seq.toList :> seq<Uri>
+    override _.Item with get (name: IRefNode) = entries[keyOf name]
+    override _.Item with get (uri: Uri) = entries[keyOfUri uri]
+    override _.Dispose() = ()
+    override _.GetEnumerator() = (entries.Values |> Seq.toList :> seq<IGraph>).GetEnumerator()
+
+/// The log behind a dataset, and the state of its writes. Each mutable member is written only with the dataset's writer mutex held, and `Head`, `Control` and the view's entries only with the write lock held as well, so a reader reads them under the read lock.
 [<Sealed>]
 type internal Backing(log: ILog, epoch: Epoch, head: Position option, stamp: Stamp option) =
+    /// What the control graph says, read again after every apply.
+    member val Control = Imports.emptyControl with get, set
+    /// The graphs readers see.
+    member val View = new LiveView()
+    /// The graphs of adoptions being built apart from the dataset, each under its staged name, touched only with the writer mutex held and read by no reader (answer 59).
+    member val Apart = Collections.Generic.Dictionary<string, IGraph>()
+
     member _.Log = log
     /// The epoch the dataset was opened in. Every append guards on it (answer 54).
     member _.Epoch = epoch
@@ -77,7 +131,11 @@ type Dataset =
 
     static member private Over(store: TripleStore, backing: Backing option) : Dataset =
         { Store = store
-          Engine = new InMemoryDataset(store, false)
+          // A dataset with a log is read through the view of its live graphs, and one with no log through its store.
+          Engine =
+            match backing with
+            | Some found -> new InMemoryDataset(new TripleStore(found.View), false)
+            | None -> new InMemoryDataset(store, false)
           Gate = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
           Writer = obj ()
           Backing = backing
@@ -141,8 +199,24 @@ let private write (dataset: Dataset) (body: unit -> 'a) : 'a option =
         finally
             dataset.Gate.ExitWriteLock()
 
-/// The dataset's graphs, the default graph and each named one, listed under a lock the caller holds.
-let private graphs (dataset: Dataset) : IGraph list = dataset.Store.Graphs |> Seq.toList
+/// The graphs readers see, each with the name they see it by, none for the default graph, listed under a lock the caller holds. For a dataset with no log, every graph of its store under its own name. For one with a log, the live graphs under their logical names, and no staged, retired or control graph (OB-KDR-008, answer 50).
+let private named (dataset: Dataset) : (string option * IGraph) list =
+    match dataset.Backing with
+    | Some backing -> backing.View.Named
+    | None ->
+        dataset.Store.Graphs
+        |> Seq.toList
+        |> List.map (fun graph ->
+            let name =
+                match Option.ofObj graph.Name with
+                | None -> None
+                | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
+                | Some other -> Some(string other)
+
+            name, graph)
+
+/// The graphs readers see, the default graph and each named one, listed under a lock the caller holds.
+let private graphs (dataset: Dataset) : IGraph list = named dataset |> List.map snd
 
 /// Adds a graph's triples to the graph of the same name, or adds the graph where there is none.
 let private merge (dataset: Dataset) (graph: IGraph) : bool =
@@ -306,22 +380,16 @@ let internal runUpdate (dataset: Dataset) (text: string) : Result<unit, Failure>
                     |> Option.defaultValue (Error DatasetClosed)
                 | hits -> Error(Refused hits)))
 
-/// The quads of the graphs given, under a lock the caller holds.
-let private quadsOf (graphs: IGraph list) : Result<Quad list, string> =
+/// The quads of the graphs given, each under the name given with it, under a lock the caller holds.
+let private quadsOf (graphs: (string option * IGraph) list) : Result<Quad list, string> =
     graphs
-    |> List.collect (fun graph ->
-        let name =
-            match Option.ofObj graph.Name with
-            | None -> None
-            | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString
-            | Some other -> Some(string other)
-
+    |> List.collect (fun (name, graph) ->
         graph.Triples |> Seq.toList |> List.map (fun triple -> toTriple triple |> Result.map (fun found -> { Graph = name; Triple = found })))
     |> all
 
-/// Every quad in the dataset, in no stated order, read whole with no write beside it.
+/// Every quad readers see in the dataset, in no stated order, read whole with no write beside it.
 let internal quads (dataset: Dataset) : Result<Quad list, string> =
-    read dataset (fun () -> quadsOf (graphs dataset)) |> Option.defaultValue (Error "the dataset is disposed")
+    read dataset (fun () -> quadsOf (named dataset)) |> Option.defaultValue (Error "the dataset is disposed")
 
 /// The node a term names, for a lookup, or none where no node of the engine can be made from it, so no stored triple holds it.
 let private toNode (term: Term) : INode option =
@@ -394,6 +462,8 @@ type PlanFailure =
     | StoreFault of reason: string
     /// The store refused to plan, since the dataset is disposed, or it has a log and the condition is an IRI the engine would hold in another form (OB-KDR-008, answer 40).
     | StoreRefused of reason: string
+    /// An import in place is open on this graph, so no plan is built until every import in place is closed or rolled back (OB-KDR-008, answers 34 and 52). The first such graph is named.
+    | ImportInPlaceOpen of graph: string
 
 /// A lookup the plan makes through its reader, the key of a plan's copy.
 type private Lookup =
@@ -431,6 +501,16 @@ let private broader = Obrys.Eligibility.Iri "http://www.w3.org/2004/02/skos/core
 
 let private hierarchyRelation = Obrys.Eligibility.Iri "https://www.nebularis.org/neuro-semantic/lattice/eligibility#hierarchyRelation"
 
+/// Answer 52's refusal, read under a lock the caller holds: every plan while any import in place is open, naming the first graph in the order of its IRI.
+let private inPlaceRefusal (dataset: Dataset) : PlanFailure option =
+    dataset.Backing |> Option.bind (fun backing -> backing.Control.InPlace |> Map.toList |> List.tryHead |> Option.map (fst >> ImportInPlaceOpen))
+
+/// A body run under a hold the caller takes, or answer 52's refusal in its place.
+let private refusedOr (dataset: Dataset) (body: unit -> Result<Plan, PlanFailure> option) : Result<Plan, PlanFailure> option =
+    match inPlaceRefusal dataset with
+    | Some refused -> Some(Error refused)
+    | None -> body ()
+
 /// The plan for a condition, read from the union of every graph of the dataset, or why there is none (OB-KDR-007, OB-KDR-008 answer 32). Every fact the plan reads is copied under one hold of the read lock, so the plan reads one position of the dataset and never part of a write, and the plan is built from the copy with no lock held, so a write waiting behind it waits for the copy alone (TD-14). The plan holds values of our own, and deciding from it reads the dataset no more.
 ///
 /// The copy is taken by running the plan under the hold until it asks for its scheme's members. Each answer it is given on the way is kept. The scheme is then known, and the hold keeps the engine's triples of its membership, every link in the dataset of the relation the plan may walk, and every fact of the condition, which the plan reads again after the scheme. The engine's triples are kept as found, by reference, and converted once the lock is released, so each answer is the one the reader over the engine's indexes gives under the hold, a fault included, and the plan built from the copy is the plan built under the hold. A plan that asks for no scheme ends inside the hold, as before. A plan that asks its copy for something it does not hold is built again under the lock.
@@ -463,14 +543,18 @@ and private planOf (dataset: Dataset) (context: ResolutionContext) (condition: O
     let links = System.Collections.Generic.Dictionary<Obrys.Eligibility.Term, VDS.RDF.Triple array>()
 
     let underLock () : Result<Plan, PlanFailure> =
-        try
-            Evaluation.plan (IndexReader(graphs dataset)) context condition |> Result.mapError EligibilityRefused
-        with Unrepresentable reason ->
-            Error(StoreFault reason)
+        match inPlaceRefusal dataset with
+        | Some refused -> Error refused
+        | None ->
+            try
+                Evaluation.plan (IndexReader(graphs dataset)) context condition |> Result.mapError EligibilityRefused
+            with Unrepresentable reason ->
+                Error(StoreFault reason)
 
     // Under the hold. Some result where the plan ended there, none where its copy is taken. None outside when the dataset is disposed.
     let held: Result<Plan, PlanFailure> option option =
         read dataset (fun () ->
+          refusedOr dataset (fun () ->
             let live = IndexReader(graphs dataset) :> IGraphReader
 
             let keep (lookup: Lookup) (answer: unit -> Obrys.Eligibility.Term list) : Result<Obrys.Eligibility.Term list, string> =
@@ -538,7 +622,7 @@ and private planOf (dataset: Dataset) (context: ResolutionContext) (condition: O
                         keep (ObjectsOf(condition, property)) (fun () -> live.Objects(condition, property)) |> ignore)
                 | None -> ()
 
-                None)
+                None))
 
     match held with
     | None -> Error(StoreRefused "the dataset is disposed")
@@ -711,6 +795,8 @@ type DatasetFailure =
     | Faulted of reason: string
     /// The database failed during the append, and its transaction rolled back. Nothing changed.
     | LogFault of reason: string
+    /// An import's operation was refused, for this reason. Nothing changed.
+    | ImportRefused of ImportRefusal
 
 /// Why a dataset could not be opened from its log.
 type OpenFailure =
@@ -744,12 +830,12 @@ let private holds (store: TripleStore) (quad: Canonical.LogQuad) : bool =
     let name = graphNode quad
     store.HasGraph name && store[name].ContainsTriple(engineTriple quad)
 
-/// Applies a patch that obeys the rules against the store, its removed quads taken out and its added ones put in, under a lock the caller holds or before anyone else holds the store.
-let private applyTo (store: TripleStore) (engine: InMemoryDataset) (patch: Patch.Patch) : unit =
-    for quad in patch.Removed do
+/// Takes quads that obey the rules out of the store and puts others in, under a lock the caller holds or before anyone else holds the store.
+let private applyQuads (store: TripleStore) (removed: Canonical.LogQuad seq) (added: Canonical.LogQuad seq) : unit =
+    for quad in removed do
         store[graphNode quad].Retract(engineTriple quad) |> ignore
 
-    for quad in patch.Added do
+    for quad in added do
         let name = graphNode quad
 
         if not (store.HasGraph name) then
@@ -757,7 +843,50 @@ let private applyTo (store: TripleStore) (engine: InMemoryDataset) (patch: Patch
 
         store[name].Assert(engineTriple quad) |> ignore
 
+/// Applies a patch that obeys the rules against the store, its removed quads taken out and its added ones put in, under a lock the caller holds or before anyone else holds the store.
+let private applyTo (store: TripleStore) (engine: InMemoryDataset) (patch: Patch.Patch) : unit =
+    applyQuads store patch.Removed patch.Added
     engine.Flush()
+
+/// The quads of a graph of the engine as the log's quads, under the name given, or why one is not.
+let private logQuadsOf (name: string) (graph: IGraph) : Result<Canonical.LogQuad list, string> =
+    graph.Triples
+    |> Seq.toList
+    |> List.map (fun triple ->
+        toTriple triple
+        |> Result.bind (fun found -> Canonical.acceptQuad { Graph = Some name; Triple = found } |> Result.mapError Patch.describeTerm))
+    |> all
+
+/// The graph of a store by its name, none where the store holds none, under a lock the caller holds.
+let private graphIn (store: TripleStore) (name: string) : IGraph option =
+    let node = UriNode(Uri name) :> IRefNode
+    if store.HasGraph node then Some store[node] else None
+
+/// What the control graph of a store says, under a lock the caller holds or before anyone else holds the store.
+let private controlFrom (store: TripleStore) : Result<ControlState, string> =
+    match graphIn store Obrys.Domain.Namespaces.ControlGraph with
+    | Some graph -> logQuadsOf Obrys.Domain.Namespaces.ControlGraph graph |> Result.bind Imports.controlOf
+    | None -> Ok Imports.emptyControl
+
+/// The graphs of a store readers see under the control state, each under its logical name, with the default graph.
+let private visibleIn (store: TripleStore) (control: ControlState) : (string option * IGraph) list =
+    let found =
+        store.Graphs
+        |> Seq.toList
+        |> List.choose (fun graph ->
+            match Option.ofObj graph.Name with
+            | None -> Some(None, graph)
+            | Some(:? IUriNode as iri) -> Imports.readAs control iri.Uri.OriginalString |> Option.map (fun logical -> Some logical, graph)
+            | Some _ -> None)
+
+    if found |> List.exists (fst >> Option.isNone) then found else (None, new Graph() :> IGraph) :: found
+
+/// Reads the control graph again and replaces the view's entries, under the write lock or before anyone else holds the store. Replay needs no rule of its own for it, since the control graph is written by entries' patches alone (answer 50).
+let private refresh (store: TripleStore) (backing: Backing) : Result<unit, string> =
+    controlFrom store
+    |> Result.map (fun control ->
+        backing.Control <- control
+        backing.View.Replace(visibleIn store control))
 
 /// What replay rebuilt from a log.
 type internal Rebuilt =
@@ -841,8 +970,14 @@ let openDataset (log: ILog) (environment: HostEnvironment) : Result<Dataset, Ope
         | OutsideDevelopment -> Error PackNotPinned
         | Development ->
             rebuild log
-            |> Result.map (fun rebuilt ->
-                Dataset.WithLog(rebuilt.RebuiltStore, Backing(log, rebuilt.RebuiltEpoch, rebuilt.RebuiltHead, rebuilt.RebuiltStamp)))
+            |> Result.bind (fun rebuilt ->
+                let backing = Backing(log, rebuilt.RebuiltEpoch, rebuilt.RebuiltHead, rebuilt.RebuiltStamp)
+
+                match refresh rebuilt.RebuiltStore backing with
+                | Ok() -> Ok(Dataset.WithLog(rebuilt.RebuiltStore, backing))
+                | Error reason ->
+                    let last = rebuilt.RebuiltHead |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
+                    Error(Damaged(last, sprintf "its control graph is refused, %s" reason)))
 
     if Result.isError opened then
         log.Dispose()
@@ -855,42 +990,139 @@ let position (dataset: Dataset) : Result<Position option, DatasetFailure> =
     |> Option.map Ok
     |> Option.defaultValue (Error Closed)
 
-/// The named operation `change`. Adds and removes quads of live graphs, as a patch the caller computed against the state it read, under the commit metadata it gives, and gives the position of the entry it wrote, or a refusal as a value (OB-KDR-008, answer 49, the sketch's section 4).
+// ---------------------------------------------------------------------------------------------- the write path
+
+/// Where an entry's quads go in memory. Every quad goes to the dataset's store but those of a graph being built apart, and an adoption's publish adds that graph to the store by reference before its patch is applied.
+type private Placement = { Apart: string option; Adopting: string option }
+
+let private inStore: Placement = { Apart = None; Adopting = None }
+
+/// A test's view into imports on one dataset, registered by a test and by no other code (answer 59 and 60).
+type internal ImportSeam =
+    { /// The next batch applied to a graph built apart drops its first quad, a fault the publish's check must catch.
+      mutable DropNext: bool
+      /// Set by an adoption's publish to whether the store holds, under the staged name, the very graph object built apart.
+      mutable KeptReference: bool option
+      /// The time the last entry held the write lock, measured only where a seam is registered and never compared with anything.
+      mutable LastHold: TimeSpan }
+
+/// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
+let internal importSeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ImportSeam>()
+
+let private seamOf (dataset: Dataset) : ImportSeam option =
+    match importSeams.TryGetValue dataset with
+    | true, found -> Some found
+    | _ -> None
+
+/// Whether the dataset holds a quad, in its store or in a graph being built apart, under the read lock with the writer mutex held.
+let private holdsAny (dataset: Dataset) (backing: Backing) (quad: Canonical.LogQuad) : bool =
+    holds dataset.Store quad
+    || (match backing.Apart.TryGetValue quad.Graph.Text with
+        | true, graph -> graph.ContainsTriple(engineTriple quad)
+        | _ -> false)
+
+/// Applies an entry after its append committed. Quads of a graph built apart go to it first, with no lock of the dataset, since no reader reads it and only a writer holding the mutex touches it. Then under the write lock a graph being adopted is added to the store by reference, the rest of the patch is applied, the control graph is read again and the position readers see moves.
+let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch) (placement: Placement) (position: Position) (failNext: bool) : Result<unit, string> =
+    let apart (quad: Canonical.LogQuad) = placement.Apart = Some quad.Graph.Text
+    let seam = seamOf dataset
+
+    try
+        if failNext then
+            invalidOp "a fault seeded by a test"
+
+        match placement.Apart with
+        | Some name ->
+            let graph =
+                match backing.Apart.TryGetValue name with
+                | true, found -> found
+                | _ ->
+                    // Built under its staged name from the start, since a graph's name is fixed when it is built.
+                    let made = new Graph(UriNode(Uri name)) :> IGraph
+                    backing.Apart[name] <- made
+                    made
+
+            for quad in patch.Removed |> List.filter apart do
+                graph.Retract(engineTriple quad) |> ignore
+
+            let added = patch.Added |> List.filter apart
+
+            let added =
+                match seam with
+                | Some found when found.DropNext && not (List.isEmpty added) ->
+                    found.DropNext <- false
+                    List.tail added
+                | _ -> added
+
+            for quad in added do
+                graph.Assert(engineTriple quad) |> ignore
+        | None -> ()
+
+        write dataset (fun () ->
+            // A measurement for a test alone, never compared with anything, taken only where a test registered a seam.
+            let started = if seam.IsSome then Diagnostics.Stopwatch.GetTimestamp() else 0L
+
+            match placement.Adopting with
+            | Some name ->
+                match backing.Apart.TryGetValue name with
+                | true, graph ->
+                    // Added by reference. The engine keeps the graph object it is given under the name it was built with (answer 60), so this costs no copy.
+                    if not (dataset.Store.Add(graph, false)) then
+                        invalidOp (sprintf "the store already holds a graph named %s" name)
+
+                    seam |> Option.iter (fun found -> found.KeptReference <- Some(Object.ReferenceEquals(dataset.Store[UriNode(Uri name) :> IRefNode], graph)))
+                    backing.Apart.Remove name |> ignore
+                | _ -> ()
+            | None -> ()
+
+            applyQuads dataset.Store (patch.Removed |> List.filter (apart >> not)) (patch.Added |> List.filter (apart >> not))
+            dataset.Engine.Flush()
+
+            match refresh dataset.Store backing with
+            | Ok() -> ()
+            | Error reason -> invalidOp reason
+
+            backing.Head <- Some position
+            seam |> Option.iter (fun found -> found.LastHold <- Diagnostics.Stopwatch.GetElapsedTime started))
+        |> function
+            | Some() -> Ok()
+            | None -> Error(sprintf "the dataset was disposed between the append at %d and its apply" position.Sequence.Value)
+    with error ->
+        Error(sprintf "the apply of the entry at %d failed after its append committed: %s" position.Sequence.Value error.Message)
+
+/// The one write path of a dataset with a log, which every named operation takes (OB-KDR-008, answer 49, the sketch's section 4).
 ///
-/// The patch is checked at the door first, every term accepted, every quad in a named graph and the parts disjoint and not both empty. Then, with the writer mutex held, the patch rules are checked against the dataset under the read lock, the entry is appended with no lock of the dataset held, and only on a committed append is the patch applied under the write lock. A lost race or a moved epoch changes nothing and leaves the dataset refusing writes until it is opened again. An apply that fails after the commit marks the dataset faulted.
-let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+/// With the writer mutex held, the dataset's health is checked, the stamp computed and `prepare` run, which reads what it needs and gives the patch, where its quads go and a value. The patch rules are checked against every graph the dataset holds, its store and the graphs built apart, under the read lock. The entry is appended with no lock of the dataset held, and only on a committed append applied. A lost race or a moved epoch changes nothing and leaves the dataset refusing writes until it is opened again. An apply that fails after the commit marks the dataset faulted. The mutex is re-entrant, so an operation that writes several entries holds it across them.
+let private commit (dataset: Dataset) (kind: string) (metadata: CommitMetadata) (prepare: Backing -> Result<Patch.Patch * Placement * 'a, DatasetFailure>) : Result<Position * 'a, DatasetFailure> =
     match dataset.Backing with
     | None -> Error NotBackedByLog
     | Some backing ->
-        match Patch.ofQuads added removed with
-        | Error refusal -> Error(PatchRefused(Patch.describe refusal))
-        | Ok patch ->
-            lock dataset.Writer (fun () ->
-                match dataset.Closed, backing.Health with
-                | true, _ -> Error Closed
-                | false, Health.Behind failure -> Error(Stale failure)
-                | false, Health.Faulted reason -> Error(Faulted reason)
-                | false, Health.Healthy ->
-                    match Commit.nextStamp metadata.Time backing.Stamp with
-                    | Error reason -> Error(MetadataRefused reason)
-                    | Ok stamp ->
-                        let entry =
-                            LogText.create "metadata" (Commit.write (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamp))
-                            |> Result.mapError LogRefused
-                            |> Result.bind (fun text ->
-                                Patch.seal backing.Log.Caps patch
+        lock dataset.Writer (fun () ->
+            match dataset.Closed, backing.Health with
+            | true, _ -> Error Closed
+            | false, Health.Behind failure -> Error(Stale failure)
+            | false, Health.Faulted reason -> Error(Faulted reason)
+            | false, Health.Healthy ->
+                match Commit.nextStamp metadata.Time backing.Stamp with
+                | Error reason -> Error(MetadataRefused reason)
+                | Ok stamp ->
+                    match prepare backing with
+                    | Error failure -> Error failure
+                    | Ok(patch, placement, value) ->
+                        match read dataset (fun () -> Patch.checkAgainst (holdsAny dataset backing) patch) with
+                        | None -> Error Closed
+                        | Some(Error refusal) -> Error(PatchRefused(Patch.describe refusal))
+                        | Some(Ok()) ->
+                            let entry =
+                                LogText.create "metadata" (Commit.write (Commit.record kind metadata stamp))
                                 |> Result.mapError LogRefused
-                                |> Result.map (fun (compressed, digest) -> { Metadata = text; Patch = compressed; Digest = digest }))
+                                |> Result.bind (fun text ->
+                                    Patch.seal backing.Log.Caps patch
+                                    |> Result.mapError LogRefused
+                                    |> Result.map (fun (compressed, digest) -> { Metadata = text; Patch = compressed; Digest = digest }))
 
-                        let checkedAgainst () = read dataset (fun () -> Patch.checkAgainst (holds dataset.Store) patch)
-
-                        match entry with
-                        | Error failure -> Error failure
-                        | Ok entry ->
-                            match checkedAgainst () with
-                            | None -> Error Closed
-                            | Some(Error refusal) -> Error(PatchRefused(Patch.describe refusal))
-                            | Some(Ok()) ->
+                            match entry with
+                            | Error failure -> Error failure
+                            | Ok entry ->
                                 let expected = { Epoch = backing.Epoch; Head = backing.Head |> Option.map (fun p -> p.Sequence) }
 
                                 match backing.Log.Append(expected, entry) with
@@ -909,29 +1141,369 @@ let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (rem
                                             true
                                         | _ -> false
 
-                                    let applied =
-                                        write dataset (fun () ->
-                                            try
-                                                if failNext then
-                                                    invalidOp "a fault seeded by a test"
-
-                                                applyTo dataset.Store dataset.Engine patch
-                                                backing.Head <- Some position
-                                                Ok()
-                                            with error ->
-                                                Error(sprintf "the apply of the entry at %d failed after its append committed: %s" position.Sequence.Value error.Message))
-
-                                    match applied with
-                                    | Some(Ok()) ->
+                                    match applyEntry dataset backing patch placement position failNext with
+                                    | Ok() ->
                                         backing.Stamp <- Some stamp
-                                        Ok position
-                                    | Some(Error reason) ->
-                                        backing.Health <- Health.Faulted reason
-                                        Error(Faulted reason)
-                                    | None ->
-                                        let reason = sprintf "the dataset was disposed between the append at %d and its apply" position.Sequence.Value
+                                        Ok(position, value)
+                                    | Error reason ->
                                         backing.Health <- Health.Faulted reason
                                         Error(Faulted reason))
+
+/// A patch of two parts, or the rule it breaks.
+let private patchOf (added: Canonical.LogQuad list) (removed: Canonical.LogQuad list) : Result<Patch.Patch, DatasetFailure> =
+    Patch.create added removed |> Result.mapError (Patch.describe >> PatchRefused)
+
+/// A quad of a graph of the store's own namespace, which no caller writes (answer 50).
+let private ownGraphRefusal (quads: Canonical.LogQuad list) : DatasetFailure option =
+    quads
+    |> List.tryFind (fun quad -> Imports.ownIri quad.Graph.Text)
+    |> Option.map (fun quad -> PatchRefused(sprintf "the graph <%s> is the store's own, which no caller writes" quad.Graph.Text))
+
+/// The named operation `change`. Adds and removes quads of live graphs, as a patch the caller computed against the state it read, under the commit metadata it gives, and gives the position of the entry it wrote, or a refusal as a value (OB-KDR-008, answer 49, the sketch's section 4).
+///
+/// The patch is checked at the door first, every term accepted, every quad in a named graph outside the store's own namespace, and the parts disjoint and not both empty. Each quad names a logical graph and is written to the graph that name is read from. Then the entry takes the write path every named operation takes (`commit`).
+let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+    match dataset.Backing with
+    | None -> Error NotBackedByLog
+    | Some _ ->
+        match Patch.ofQuads added removed with
+        | Error refusal -> Error(PatchRefused(Patch.describe refusal))
+        | Ok patch ->
+            match ownGraphRefusal (patch.Added @ patch.Removed) with
+            | Some refused -> Error refused
+            | None ->
+                commit dataset Obrys.Domain.Namespaces.ChangeCause metadata (fun backing ->
+                    if backing.Control.LiveAs.IsEmpty then
+                        Ok(patch, inStore, ())
+                    else
+                        let physical (quad: Canonical.LogQuad) = { quad with Graph = Imports.coined (Imports.physicalOf backing.Control quad.Graph.Text) }
+                        patchOf (List.map physical patch.Added) (List.map physical patch.Removed) |> Result.map (fun mapped -> mapped, inStore, ()))
+                |> Result.map fst
+
+// ---------------------------------------------------------------------------------------------- imports (OB-3c4)
+
+let private refuse (refusal: ImportRefusal) : Result<'a, DatasetFailure> = Error(ImportRefused refusal)
+
+/// The triples of a batch as quads of a graph, each passed through the acceptance checks, or the first refused, named with its part.
+let private batchIn (part: Patch.Part) (graph: string) (triples: Triple list) : Result<Canonical.LogQuad list, DatasetFailure> =
+    triples
+    |> List.map (fun triple -> Canonical.acceptQuad { Graph = Some graph; Triple = triple } |> Result.mapError (fun refusal -> Patch.describe (Patch.TermRefused(part, refusal))))
+    |> all
+    |> Result.mapError PatchRefused
+
+/// The count of a store's graph's quads, under a lock the caller holds.
+let private countIn (store: TripleStore) (name: string) : int64 =
+    graphIn store name |> Option.map (fun graph -> int64 graph.Triples.Count) |> Option.defaultValue 0L
+
+/// The sequence the next entry takes.
+let private nextSequence (backing: Backing) : int64 = backing.Head |> Option.map (fun p -> p.Sequence.Value + 1L) |> Option.defaultValue 1L
+
+/// A batch of stage then publish, beginning an import or continuing one, staged in the store or built apart.
+let private staging (adopting: bool) (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
+    let kind = if adopting then Obrys.Domain.Namespaces.AdoptCause else Obrys.Domain.Namespaces.StageCause
+
+    match batch with
+    | Begin(settings, request, available) ->
+        match Imports.acceptRequest request, Imports.unitOf settings request, request.QuadCount with
+        | Error refusal, _, _ -> refuse refusal
+        | Ok _, BatchesInPlace, _ -> refuse (UnitDiffers BatchesInPlace)
+        | Ok _, StageThenPublish, None -> refuse CountNotStated
+        | Ok _, StageThenPublish, Some _ when available < 0L -> refuse (RequestRefused(sprintf "the memory available, %d bytes, is negative" available))
+        | Ok logical, StageThenPublish, Some count ->
+            commit dataset kind metadata (fun backing ->
+                let control = backing.Control
+
+                if Imports.importOpenOn control logical.Text then
+                    refuse (ImportOpen logical.Text)
+                else
+                    match read dataset (fun () -> countIn dataset.Store (Imports.physicalOf control logical.Text)) with
+                    | None -> Error Closed
+                    | Some old ->
+                        let fits =
+                            if adopting then (if old > 0L then refuse (GraphShowsQuads logical.Text) else Ok())
+                            elif old > 0L then Imports.estimate settings old count available |> Result.mapError ImportRefused
+                            else Ok()
+
+                        fits
+                        |> Result.bind (fun () ->
+                            let staged = Imports.stagedName logical (nextSequence backing)
+
+                            batchIn Patch.Added staged.Text triples
+                            |> Result.bind (fun quads ->
+                                let recorded =
+                                    [ Imports.stagedForQuad staged logical
+                                      Imports.countQuad staged (int64 quads.Length)
+                                      Imports.digestQuad staged (Imports.addToDigest Imports.emptyDigest quads) ]
+
+                                patchOf (quads @ recorded) []
+                                |> Result.map (fun patch -> patch, { inStore with Apart = (if adopting then Some staged.Text else None) }, Import(Staged(logical, staged))))))
+            |> Result.map (fun (position, import) -> import, position)
+    | Next import ->
+        match import.Held with
+        | InPlace _ -> refuse (UnitDiffers BatchesInPlace)
+        | Staged _ when List.isEmpty triples -> Error(PatchRefused(Patch.describe Patch.EmptyPatch))
+        | Staged(logical, staged) ->
+            commit dataset kind metadata (fun backing ->
+                let control = backing.Control
+
+                match Map.tryFind staged.Text control.StagedFor, Map.tryFind staged.Text control.Counts, Map.tryFind staged.Text control.Digests with
+                | Some named, Some count, Some digest when named = logical.Text ->
+                    batchIn Patch.Added staged.Text triples
+                    |> Result.bind (fun quads ->
+                        let added = quads @ [ Imports.countQuad staged (count + int64 quads.Length); Imports.digestQuad staged (Imports.addToDigest digest quads) ]
+
+                        patchOf added [ Imports.countQuad staged count; Imports.digestQuad staged digest ]
+                        // A batch goes where the staged graph is, built apart for an adoption until a reopen, whose replay puts it in the store.
+                        |> Result.map (fun patch -> patch, { inStore with Apart = (if backing.Apart.ContainsKey staged.Text then Some staged.Text else None) }, import))
+                | _ -> refuse (NotOpen logical.Text))
+            |> Result.map (fun (position, import) -> import, position)
+
+/// The named operation `stage`. A batch of quads into a graph no reader reads, for stage then publish (answer 31). The first batch begins the import: its unit must be stage then publish, it must state its quad count (answer 56), no other import may be open on its graph, and where it replaces a graph readers see, the old graph and the new must fit the memory estimate, or it is refused and names batches in place as the unit that fits. The graph is staged in the dataset's store under a name derived from the logical name and the sequence of the first batch, and each batch applies under the write lock. Readers see nothing of it until `publish`.
+let stage (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
+    staging false dataset metadata batch triples
+
+/// The named operation `adopt`. A batch of a whole new named graph built apart from the dataset under its staged name, for stage then publish (answer 31). It is `stage` but for two things: its graph is refused where readers see quads of it, and its batches are applied to the graph built apart with no lock of the dataset, so readers never wait for one. The writer mutex is released between batches, so an edit can run between two. Its `publish` adds the graph to the store by reference in one step.
+let adopt (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
+    staging true dataset metadata batch triples
+
+/// The named operation `publish`. One small entry of control triples that makes a staged graph live under its logical name and retires the graph it replaces, if that holds any quads (answer 50). Before it, the count and the order-independent digest its batches recorded are compared with the graph about to be made live, and a difference refuses it (answer 59). An adoption's graph is added to the store by reference under the write lock.
+let publish (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Result<Position, DatasetFailure> =
+    match import.Held with
+    | InPlace _ -> refuse (UnitDiffers BatchesInPlace)
+    | Staged(logical, staged) ->
+        commit dataset Obrys.Domain.Namespaces.PublishCause metadata (fun backing ->
+            let control = backing.Control
+
+            match Map.tryFind staged.Text control.StagedFor, Map.tryFind staged.Text control.Counts, Map.tryFind staged.Text control.Digests with
+            | Some named, Some count, Some digest when named = logical.Text ->
+                let isApart, built = backing.Apart.TryGetValue staged.Text
+
+                // A graph built apart is read with the writer mutex alone, since no reader reads it. A staged graph in the store is read under the read lock.
+                let found =
+                    if isApart then Some(logQuadsOf staged.Text built)
+                    else read dataset (fun () -> graphIn dataset.Store staged.Text |> Option.map (logQuadsOf staged.Text) |> Option.defaultValue (Ok []))
+
+                match found with
+                | None -> Error Closed
+                | Some(Error reason) -> refuse (StagedDiffers(sprintf "a quad of the staged graph is not one the log takes, %s" reason))
+                | Some(Ok quads) ->
+                    let foundCount, foundDigest = int64 quads.Length, Imports.addToDigest Imports.emptyDigest quads
+
+                    if foundCount <> count || foundDigest <> digest then
+                        refuse (StagedDiffers(sprintf "its batches recorded %d quads of digest %s, and the graph about to be made live holds %d of digest %s" count digest foundCount foundDigest))
+                    else
+                        let old = Map.tryFind logical.Text control.LiveAs
+                        let replaced = old |> Option.defaultValue logical.Text
+
+                        match read dataset (fun () -> countIn dataset.Store replaced) with
+                        | None -> Error Closed
+                        | Some held ->
+                            let retiring = if held > 0L then [ Imports.retiredQuad (Imports.coined replaced) logical ] else []
+                            let unmapped = old |> Option.map (fun was -> Imports.liveAsQuad logical (Imports.coined was)) |> Option.toList
+                            let removed = [ Imports.stagedForQuad staged logical; Imports.countQuad staged count; Imports.digestQuad staged digest ] @ unmapped
+
+                            patchOf (Imports.liveAsQuad logical staged :: retiring) removed
+                            |> Result.map (fun patch -> patch, { inStore with Adopting = (if isApart then Some staged.Text else None) }, ())
+            | _ -> refuse (NotOpen logical.Text))
+        |> Result.map fst
+
+/// The named operation `retire`. Removes up to a limit of the quads of the graphs a publish retired from a logical name, which no reader sees, and the retired marker of each graph it empties. Gives the position and the count of retired quads left.
+let retire (dataset: Dataset) (metadata: CommitMetadata) (graph: string) (limit: int) : Result<Position * int64, DatasetFailure> =
+    match Canonical.acceptIri graph with
+    | Error refusal -> refuse (RequestRefused(Patch.describeTerm refusal))
+    | Ok _ when limit < 1 -> refuse (RequestRefused(sprintf "the limit %d is under 1" limit))
+    | Ok logical ->
+        commit dataset Obrys.Domain.Namespaces.RetireCause metadata (fun backing ->
+            let retired = backing.Control.RetiredFrom |> Map.toList |> List.filter (fun (_, named) -> named = logical.Text) |> List.map fst
+
+            if List.isEmpty retired then
+                refuse (NothingRetired logical.Text)
+            else
+                let taken =
+                    read dataset (fun () ->
+                        retired
+                        |> List.fold
+                            (fun (state: Result<int * Canonical.LogQuad list * Canonical.LogQuad list * int64, string>) name ->
+                                state
+                                |> Result.bind (fun (budget, quads, markers, left) ->
+                                    let held = graphIn dataset.Store name
+                                    let total = held |> Option.map (fun found -> found.Triples.Count) |> Option.defaultValue 0
+                                    let take = min budget total
+
+                                    // The first quads the graph gives, converted alone, so a batch costs what it removes.
+                                    let some =
+                                        match held with
+                                        | Some found when take > 0 ->
+                                            found.Triples
+                                            |> Seq.truncate take
+                                            |> Seq.toList
+                                            |> List.map (fun triple ->
+                                                toTriple triple
+                                                |> Result.bind (fun one -> Canonical.acceptQuad { Graph = Some name; Triple = one } |> Result.mapError Patch.describeTerm))
+                                            |> all
+                                        | _ -> Ok []
+
+                                    some
+                                    |> Result.map (fun removed ->
+                                        let emptied = if take = total then [ Imports.retiredQuad (Imports.coined name) logical ] else []
+                                        budget - take, quads @ removed, markers @ emptied, left + int64 (total - take))))
+                            (Ok(limit, [], [], 0L)))
+
+                match taken with
+                | None -> Error Closed
+                | Some(Error reason) -> Error(Faulted reason)
+                | Some(Ok(_, quads, markers, left)) -> patchOf [] (quads @ markers) |> Result.map (fun patch -> patch, inStore, left))
+
+/// The named operation `openInPlace`. The marker that opens an import in place, a control triple naming its graph and the sequence of the marker (answer 31). The import's unit, named or the configured default, must be batches in place, and no other import may be open on its graph. While any import in place is open, every plan is refused (answer 52).
+let openInPlace (dataset: Dataset) (metadata: CommitMetadata) (settings: ImportSettings) (request: ImportRequest) : Result<Import * Position, DatasetFailure> =
+    match Imports.acceptRequest request, Imports.unitOf settings request with
+    | Error refusal, _ -> refuse refusal
+    | Ok _, StageThenPublish -> refuse (UnitDiffers StageThenPublish)
+    | Ok logical, BatchesInPlace ->
+        commit dataset Obrys.Domain.Namespaces.OpenInPlaceCause metadata (fun backing ->
+            if Imports.importOpenOn backing.Control logical.Text then
+                refuse (ImportOpen logical.Text)
+            else
+                let since = nextSequence backing
+                patchOf [ Imports.inPlaceQuad logical since ] [] |> Result.map (fun patch -> patch, inStore, Import(InPlace(logical, since))))
+        |> Result.map (fun (position, import) -> import, position)
+
+/// The open marker of an import in place, checked against the control graph, or the refusal.
+let private stillOpen (backing: Backing) (logical: Canonical.LogIri) (since: int64) : Result<unit, DatasetFailure> =
+    if Map.tryFind logical.Text backing.Control.InPlace = Some since then Ok() else refuse (NotOpen logical.Text)
+
+/// The named operation `batchInPlace`. A batch of an open import in place, its quads added to and removed from the graph its logical name is read from, which readers see as soon as it is applied.
+let batchInPlace (dataset: Dataset) (metadata: CommitMetadata) (import: Import) (added: Triple list) (removed: Triple list) : Result<Position, DatasetFailure> =
+    match import.Held with
+    | Staged _ -> refuse (UnitDiffers StageThenPublish)
+    | InPlace(logical, since) ->
+        commit dataset Obrys.Domain.Namespaces.BatchInPlaceCause metadata (fun backing ->
+            stillOpen backing logical since
+            |> Result.bind (fun () ->
+                let physical = Imports.physicalOf backing.Control logical.Text
+
+                batchIn Patch.Added physical added
+                |> Result.bind (fun adding -> batchIn Patch.Removed physical removed |> Result.bind (fun removing -> patchOf adding removing))
+                |> Result.map (fun patch -> patch, inStore, ())))
+        |> Result.map fst
+
+/// The named operation `closeInPlace`. The marker that closes an import in place, removing its open marker.
+let closeInPlace (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Result<Position, DatasetFailure> =
+    match import.Held with
+    | Staged _ -> refuse (UnitDiffers StageThenPublish)
+    | InPlace(logical, since) ->
+        commit dataset Obrys.Domain.Namespaces.CloseInPlaceCause metadata (fun backing ->
+            stillOpen backing logical since
+            |> Result.bind (fun () -> patchOf [] [ Imports.inPlaceQuad logical since ] |> Result.map (fun patch -> patch, inStore, ())))
+        |> Result.map fst
+
+/// The patches of an import in place's batches, read back from the log after its opening marker, in order: every entry of the batch kind whose quads are all in the graph the import writes. One import in place is open on a graph at a time, so these are its own.
+let private batchesSince (backing: Backing) (since: int64) (physical: string) : Result<Patch.Patch list, DatasetFailure> =
+    match Sequence.create (since + 1L) |> Result.bind backing.Log.ReadFrom with
+    | Error failure -> Error(LogFault(sprintf "the log could not be read from %d: %A" (since + 1L) failure))
+    | Ok cursor ->
+        use cursor = cursor
+
+        let rec next (found: Patch.Patch list) =
+            match cursor.Next() with
+            | Error failure -> Error(LogFault(sprintf "the log could not be read back: %A" failure))
+            | Ok None -> Ok(List.rev found)
+            | Ok(Some row) ->
+                match Commit.read row.Entry.Metadata.Text, Patch.unseal backing.Log.Caps row.Entry.Patch row.Entry.Digest with
+                | Ok recorded, Ok patch when recorded.Kind = Obrys.Domain.Namespaces.BatchInPlaceCause && (patch.Added @ patch.Removed) |> List.forall (fun quad -> quad.Graph.Text = physical) ->
+                    next (patch :: found)
+                | Ok _, Ok _ -> next found
+                | Error reason, _ -> Error(LogFault(sprintf "the entry at %d has metadata the store refuses, %s" row.Position.Sequence.Value reason))
+                | _, Error refusal -> Error(LogFault(sprintf "the entry at %d has a patch the store refuses, %s" row.Position.Sequence.Value (Patch.describeUnseal refusal)))
+
+        next []
+
+/// An operator's roll back of an open import in place (answer 51). Appends the inverse of each of its batches, the last first, then its closing marker, with the writer mutex held throughout, and gives the closing marker's position. Every inverse is checked against the graph as it stands before any is written, so an edit since a batch that the inverse cannot undo refuses the roll back and changes nothing. Resuming an import waits for the file store (OB-3e).
+let rollBackInPlace (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Result<Position, DatasetFailure> =
+    match import.Held, dataset.Backing with
+    | Staged _, _ -> refuse (UnitDiffers StageThenPublish)
+    | _, None -> Error NotBackedByLog
+    | InPlace(logical, since), Some backing ->
+        lock dataset.Writer (fun () ->
+            stillOpen backing logical since
+            |> Result.bind (fun () ->
+                let physical = Imports.physicalOf backing.Control logical.Text
+
+                batchesSince backing since physical
+                |> Result.bind (fun batches ->
+                    let inverses = batches |> List.rev |> List.map Patch.inverse
+
+                    match read dataset (fun () -> graphIn dataset.Store physical |> Option.map (logQuadsOf physical) |> Option.defaultValue (Ok [])) with
+                    | None -> Error Closed
+                    | Some(Error reason) -> Error(Faulted reason)
+                    | Some(Ok quads) ->
+                        match inverses |> List.fold (fun state inverse -> state |> Result.bind (fun held -> Patch.apply held inverse)) (Ok(Set.ofList quads)) with
+                        | Error refusal -> Error(PatchRefused(sprintf "the roll back cannot undo the import's batches, since %s" (Patch.describe refusal)))
+                        | Ok _ ->
+                            let rec undo (pending: Patch.Patch list) =
+                                match pending with
+                                | [] ->
+                                    commit dataset Obrys.Domain.Namespaces.CloseInPlaceCause metadata (fun _ ->
+                                        patchOf [] [ Imports.inPlaceQuad logical since ] |> Result.map (fun patch -> patch, inStore, ()))
+                                    |> Result.map fst
+                                | inverse :: rest ->
+                                    commit dataset Obrys.Domain.Namespaces.RollBackInPlaceCause metadata (fun _ -> Ok(inverse, inStore, ()))
+                                    |> Result.bind (fun _ -> undo rest)
+
+                            undo inverses)))
+
+/// The imports open on a dataset with a log, as its control graph holds them, so an operator can find one after a restart.
+let openImports (dataset: Dataset) : Result<Import list, DatasetFailure> =
+    match dataset.Backing with
+    | None -> Error NotBackedByLog
+    | Some backing -> read dataset (fun () -> Imports.openOf backing.Control) |> Option.map Ok |> Option.defaultValue (Error Closed)
+
+// ---------------------------------------------------------------------------------------------- what tests compare
+
+/// A store's graphs, each under the name it is held by, none for the default graph, under a lock the caller holds.
+let private heldIn (store: TripleStore) : (string option * IGraph) list =
+    store.Graphs
+    |> Seq.toList
+    |> List.map (fun graph ->
+        match Option.ofObj graph.Name with
+        | Some(:? IUriNode as iri) -> Some iri.Uri.OriginalString, graph
+        | Some other -> Some(string other), graph
+        | None -> None, graph)
+
+/// Every quad the dataset holds, in its store and in the graphs built apart, each under the name it is held by, read with the writer mutex and the read lock held, for the law of answer 59.
+let internal heldQuads (dataset: Dataset) : Result<Quad list, string> =
+    let apart =
+        match dataset.Backing with
+        | Some backing -> backing.Apart |> Seq.map (fun pair -> Some pair.Key, pair.Value) |> Seq.toList
+        | None -> []
+
+    lock dataset.Writer (fun () -> read dataset (fun () -> quadsOf (heldIn dataset.Store @ apart)) |> Option.defaultValue (Error "the dataset is disposed"))
+
+/// Every quad a replay rebuilt, each under the name it is held by.
+let internal rebuiltQuads (rebuilt: Rebuilt) : Result<Quad list, string> = quadsOf (heldIn rebuilt.RebuiltStore)
+
+/// The quads readers of a replay would see, under their logical names.
+let internal rebuiltReadable (rebuilt: Rebuilt) : Result<Quad list, string> =
+    controlFrom rebuilt.RebuiltStore |> Result.bind (fun control -> quadsOf (visibleIn rebuilt.RebuiltStore control))
+
+/// Whether the engine keeps the graph object it is given, as adoption rests on (OB-KDR-008, answer 60): the object a store gives back under the name is the one added, and a triple asserted on it afterwards is seen through the store and through a query.
+let internal engineKeepsGraph () : bool * bool * bool =
+    let name = UriNode(Uri "https://example.org/obrys/answer-60") :> IRefNode
+    let graph = new Graph(name) :> IGraph
+    let store = new TripleStore()
+    store.Add(graph, false) |> ignore
+    let same = Object.ReferenceEquals(store[name], graph)
+    let triple = VDS.RDF.Triple(UriNode(Uri "https://example.org/obrys/s"), UriNode(Uri "https://example.org/obrys/p"), LiteralNode("after"))
+    graph.Assert triple |> ignore
+    let seen = store[name].ContainsTriple triple
+    use processor = new LeviathanQueryProcessor(new InMemoryDataset(store, false))
+
+    let queried =
+        match processor.ProcessQuery(SparqlQueryParser(syntax).ParseFromString "ASK { GRAPH ?g { ?s ?p \"after\" } }") with
+        | :? SparqlResultSet as set -> set.Result
+        | _ -> false
+
+    same, seen, queried
 
 /// The query the probe runs. A constant, never built from a value (PRI-55).
 [<Literal>]

@@ -24,6 +24,7 @@ let private planOn (dataset: Dataset) (context: ResolutionContext) (condition: O
     | Error(EligibilityRefused refusal) -> Error refusal
     | Error(StoreFault reason) -> failtestf "The dataset could not be read: %s" reason
     | Error(StoreRefused reason) -> failtestf "The store refused to plan: %s" reason
+    | Error(ImportInPlaceOpen graph) -> failtestf "The store refused to plan while an import in place is open on %s" graph
 
 /// One dataset of the fixtures, shared by the examples. No test writes to it.
 let private fixtures: Lazy<Dataset> = lazy (EligibilityFixtures.load ())
