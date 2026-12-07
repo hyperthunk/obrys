@@ -77,7 +77,8 @@ let private content (count: int) : Quad list =
                 Predicate = Iri "http://www.w3.org/2004/02/skos/core#prefLabel"
                 Object = Literal(sprintf "concept %d %s" i (String('x', i % 40)), Some "en", None) } } ]
 
-let private smallCaps: Caps = Caps.Create(1024, 2048) |> ok "small caps"
+/// Caps small enough that the content needs several batches, with room in each beside the control quads an adoption's batch carries.
+let private smallCaps: Caps = Caps.Create(2048, 2048) |> ok "small caps"
 
 /// Every row of a log, read through its cursor.
 let private rows (log: ILog) : Row list =
@@ -192,12 +193,20 @@ let tests =
               Expect.equal (positions |> List.map (fun p -> p.Sequence.Value)) [ 1L .. int64 positions.Length ] "The batches are the first entries, in order."
               Expect.equal (written |> List.map (fun row -> row.Position)) positions "The log holds one entry for each batch."
 
-              for row in written do
-                  let recorded = Commit.read row.Entry.Metadata.Text |> ok "the metadata"
-                  Expect.equal (recorded.Kind, recorded.Cause, recorded.Principal) (Obrys.Domain.Namespaces.InitialiseCause, "obrys-0.1.0", "obrys-application") "Each entry's cause is initialise, naming the release."
-                  let patch = Patch.unseal smallCaps row.Entry.Patch row.Entry.Digest |> ok "the patch"
-                  Expect.isLessThanOrEqual (Patch.encode patch).Length smallCaps.PatchText "Each batch's text is within the cap."
-                  Expect.isEmpty patch.Removed "A batch only adds."
+              let control = Obrys.Domain.Namespaces.ControlGraph
+
+              let publishes =
+                  written
+                  |> List.filter (fun row ->
+                      let recorded = Commit.read row.Entry.Metadata.Text |> ok "the metadata"
+                      Expect.equal (recorded.Kind, recorded.Cause, recorded.Principal) (Obrys.Domain.Namespaces.InitialiseCause, "obrys-0.1.0", "obrys-application") "Each entry's cause is initialise, naming the release."
+                      let patch = Patch.unseal smallCaps row.Entry.Patch row.Entry.Digest |> ok "the patch"
+                      Expect.isLessThanOrEqual (Patch.encode patch).Length smallCaps.PatchText "Each entry's text is within the cap."
+                      Expect.all patch.Removed (fun quad -> quad.Graph.Text = control) "An entry removes control quads alone, so the content is only added."
+                      patch.Added |> List.forall (fun quad -> quad.Graph.Text = control))
+
+              let graphs = quads |> List.choose (fun quad -> quad.Graph) |> List.distinct |> List.length
+              Expect.equal publishes.Length graphs "Each graph is made live by one entry of control quads alone, its adoption's publish, so readers see it whole or not at all."
 
               let again, rewritten = logOf shuffled
               Expect.equal again positions "A permutation of the content gives the same positions."
@@ -244,7 +253,7 @@ let tests =
               | Ok _ -> ()
               | other -> failtestf "A quad within the default cap should be written, and gave %A." other
 
-              Expect.equal (rows log |> List.length) 1 "Only the accepted content was written."
+              Expect.equal (rows log |> List.length) 2 "Only the accepted content was written, its one batch and its publish."
               dispose dataset
 
               let small = folder.File "small.db"
