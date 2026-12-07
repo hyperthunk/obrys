@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// What the store promises when its operations are called on one dataset from several threads (OB-3b, and OB-KDR-006's addenda of 2026-12-06). A result already given is not changed by a later write, readers with no writer agree with one reader alone, a write excludes readers, so no query and no plan sees part of a write, and a write waits for a plan being built.
+/// What the store promises when its operations are called on one dataset from several threads (OB-3b, OB-3m, and OB-KDR-006's addenda of 2026-12-06). A result already given is not changed by a later write, readers with no writer agree with one reader alone, a write excludes readers, so no query and no plan sees part of a write, and a write waits for a plan's copy of the facts it reads and not for the plan's build (OB-KDR-008 answer 32).
 ///
 /// A test here fails on a wrong result or an exception. Its threads are bounded, and one still running at the bound, which is far above their running time, fails the test as a hang.
 module Obrys.Store.Tests.ConcurrencyTests
@@ -351,7 +351,57 @@ let private runPlansBesideWriters () : string list =
     @ List.ofSeq wrong
     @ final
 
-// ---------------------------------------------------------------------------------------------- a write waits for a plan
+// ---------------------------------------------------------------------------------------------- a write does not wait for a plan's build
+
+/// A seam that pauses the dataset's plans once their copy is taken and the read lock released, until the test resumes them.
+let private pausing (dataset: Dataset) : PlanSeam =
+    let seam =
+        { Copied = new ManualResetEventSlim(false)
+          Resume = new ManualResetEventSlim(false)
+          LockHeldAtPause = false
+          FromCopy = 0
+          WithinHold = 0
+          Rebuilt = 0 }
+
+    planSeams.Add(dataset, seam)
+    seam
+
+/// A plan paused between its copy and its build lets a write run to its end, on the test's own thread, and the plan is then built from the facts as they stood before the write. A new plan sees the write. Nothing waits on a time, and a plan that kept the lock through its build is seen before the write is tried, so the test fails and does not hang.
+let private writeBesidePausedPlan () : string list =
+    let dataset = planned ()
+    let seam = pausing dataset
+    let condition = toEligibility (iri "condition")
+    let plan = Task.Factory.StartNew((fun () -> eligibilityPlan dataset march condition), TaskCreationOptions.LongRunning)
+
+    if not (seam.Copied.Wait bound) then
+        failtestf "The plan had not taken its copy after %.0f minutes." bound.TotalMinutes
+
+    if seam.LockHeldAtPause then
+        seam.Resume.Set()
+        [ "the plan still held the read lock after its copy was taken, so a write would wait for its build" ]
+    else
+        // The write runs to its end here, while the plan waits to be built.
+        let wrote = runUpdate dataset toggle
+        seam.Resume.Set()
+
+        if not (plan.Wait bound) then
+            failtestf "The plan had not finished after %.0f minutes." bound.TotalMinutes
+
+        let after = eligibilityPlan dataset march condition
+
+        let kinds (built: Result<Obrys.Eligibility.Plan, PlanFailure>) =
+            built |> Result.map (fun found -> [ for t in 1..toggled -> decisionKind found (sprintf "toggled/%d" t) ] |> List.distinct)
+
+        [ if Result.isError wrote then
+              sprintf "the write was refused: %A" wrote
+          if kinds plan.Result <> Ok [ "Permitted" ] then
+              sprintf "the paused plan decides the toggled concepts %A, where the facts before the write make them Permitted" (kinds plan.Result)
+          if kinds after <> Ok [ "Denied" ] then
+              sprintf "the plan after the write decides the toggled concepts %A, where the write makes them Denied" (kinds after)
+          if seam.FromCopy <> 2 || seam.Rebuilt <> 0 || seam.WithinHold <> 0 then
+              sprintf "the seam counted %d plans from a copy, %d rebuilt and %d within the hold, where both plans are from a copy" seam.FromCopy seam.Rebuilt seam.WithinHold ]
+
+// ---------------------------------------------------------------------------------------------- a plan beside flips
 
 let private filler = 2000
 let private plansWanted = 60
@@ -425,6 +475,81 @@ let private runPlansBesideFlips () : string list * int * int =
     let raised = together (writer :: [ for _ in 1..4 -> planner ])
     (raised |> List.map (fun error -> sprintf "a call raised %s: %s" (error.GetType().FullName) error.Message)) @ List.ofSeq wrong, built.Value, flipped.Value
 
+// ---------------------------------------------------------------------------------------------- a plan beside a rebinding
+
+let private rebindsWanted = 40
+
+/// A contract bound to one of two schemes, s1 or s2, each holding the required concept R and enough members beneath it that a plan takes a while to copy one, and the concept a beneath R in the scheme the contract is bound to. Every fact is in the default graph.
+let private rebinding () : Dataset =
+    let dataset = Dataset.Create()
+    let member' (local: string) (scheme: string) = { Subject = iri local; Predicate = Iri(skos + "inScheme"); Object = iri scheme }
+    let beneath (lower: string) = { Subject = iri lower; Predicate = Iri(skos + "broader"); Object = iri "rebind/R" }
+    let fillers = [ for f in 1..filler -> sprintf "rebind/filler/%d" f ]
+
+    ok
+        "the schemes"
+        (addTriples
+            dataset
+            None
+            ([ member' "rebind/R" "rebind/s1"; member' "rebind/R" "rebind/s2"; member' "rebind/a" "rebind/s1" ]
+             @ (fillers |> List.collect (fun f -> [ member' f "rebind/s1"; member' f "rebind/s2" ]))
+             @ (beneath "rebind/a" :: (fillers |> List.map beneath))))
+
+    ok
+        "the condition"
+        (addTriples
+            dataset
+            None
+            [ { Subject = iri "rebind/contract"; Predicate = Iri(voc + "boundScheme"); Object = iri "rebind/s1" }
+              { Subject = iri "rebind/condition"; Predicate = Iri(elg + "matchStrategy"); Object = Iri(elg + "HierarchicalMatch") }
+              { Subject = iri "rebind/condition"; Predicate = Iri(elg + "constrainedByContract"); Object = iri "rebind/contract" }
+              { Subject = iri "rebind/condition"; Predicate = Iri(elg + "requiredConcept"); Object = iri "rebind/R" } ])
+
+    dataset
+
+/// Binds the contract to the other scheme and moves a into it, in one update.
+let private rebind (toS2: bool) : string =
+    let facts (scheme: string) = sprintf "<%srebind/contract> <%sboundScheme> <%srebind/%s> . <%srebind/a> <%sinScheme> <%srebind/%s>" ns voc ns scheme ns skos ns scheme
+    let before, after = if toS2 then "s1", "s2" else "s2", "s1"
+    sprintf "DELETE DATA { %s } ; INSERT DATA { %s }" (facts before) (facts after)
+
+/// A writer rebinding the contract and four threads building plans of the condition, until there are enough of each. Every plan that reads one position finds a in the scheme it resolved, and decides it Permitted. A plan that resolved the scheme at one position and read its members at another decides it outside the scheme.
+let private runPlansBesideRebinds () : string list * int * int =
+    let dataset = rebinding ()
+    let wrong = ConcurrentQueue<string>()
+    let built = ref 0
+    let rebound = ref 0
+    let condition = toEligibility (iri "rebind/condition")
+
+    let going () = Volatile.Read(&built.contents) < plansWanted || Volatile.Read(&rebound.contents) < rebindsWanted
+
+    let writer () =
+        while going () do
+            let next = Volatile.Read(&rebound.contents) + 1
+
+            match runUpdate dataset (rebind (next % 2 = 1)) with
+            | Ok() -> ()
+            | Error failure -> wrong.Enqueue(sprintf "rebind %d: %A" next failure)
+
+            Volatile.Write(&rebound.contents, next)
+
+    let planner () =
+        while going () do
+            try
+                match eligibilityPlan dataset march condition with
+                | Ok plan ->
+                    Interlocked.Increment(&built.contents) |> ignore
+
+                    match decisionKind plan "rebind/a" with
+                    | "Permitted" -> ()
+                    | other -> wrong.Enqueue(sprintf "a plan decided a %s, so it read its scheme at another position than it resolved it at" other)
+                | Error failure -> wrong.Enqueue(sprintf "no plan was built: %A" failure)
+            with error ->
+                wrong.Enqueue(sprintf "a plan raised %s: %s" (error.GetType().FullName) error.Message)
+
+    let raised = together (writer :: [ for _ in 1..4 -> planner ])
+    (raised |> List.map (fun error -> sprintf "a call raised %s: %s" (error.GetType().FullName) error.Message)) @ List.ofSeq wrong, built.Value, rebound.Value
+
 [<Tests>]
 let tests =
     testList
@@ -440,7 +565,7 @@ let tests =
               .&. ((formatResult again = [ "o=<" + ns + "later>, p=<" + ns + "p>, s=<" + ns + "later>" ]) |> Prop.label "a new query sees the write")
               |> Prop.classify true (Datasets.Classes.sizeBand quads))
 
-          testCase "a write waits for a plan being built, which sees none of it"
+          testCase "a plan built beside a writer that flips its condition reads all of a flip or none of it"
           <| fun () ->
               let wrong, built, flipped = runPlansBesideFlips ()
               Expect.isGreaterThanOrEqual flipped flipsWanted "The writer flipped the condition too few times for the test to show anything."
@@ -448,6 +573,21 @@ let tests =
               match wrong with
               | [] -> ()
               | _ -> failtestf "%d things went wrong in %d plans beside %d flips, the first of them:\n%s" (List.length wrong) built flipped (wrong |> List.distinct |> List.truncate 5 |> String.concat "\n")
+
+          testCase "a write runs to its end while a plan waits between its copy and its build, and the plan reads the facts from before the write"
+          <| fun () ->
+              match writeBesidePausedPlan () with
+              | [] -> ()
+              | wrong -> failtestf "%s" (String.concat "\n" wrong)
+
+          testCase "a plan beside a writer that rebinds its contract reads its scheme at the position it resolved it at"
+          <| fun () ->
+              let wrong, built, rebound = runPlansBesideRebinds ()
+              Expect.isGreaterThanOrEqual rebound rebindsWanted "The writer rebound the contract too few times for the test to show anything."
+
+              match wrong with
+              | [] -> ()
+              | _ -> failtestf "%d things went wrong in %d plans beside %d rebinds, the first of them:\n%s" (List.length wrong) built rebound (wrong |> List.distinct |> List.truncate 5 |> String.concat "\n")
 
           testCase "plans built beside two writers never raise and never see part of a write"
           <| fun () ->

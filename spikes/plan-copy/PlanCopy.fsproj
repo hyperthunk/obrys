@@ -1,0 +1,33 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <!-- The store's sources are compiled into this program, so it measures the store's own code and reaches its internal operations with no change to the store. StoreSource names another copy of them, for example the sources before OB-3m, to measure that. -->
+    <StoreSource Condition="'$(StoreSource)' == ''">../../src/Obrys.Store</StoreSource>
+    <!-- Set where the sources carry the plan's test seam, which the copy's hold and memory are measured through. -->
+    <DefineConstants Condition="'$(Seam)' == 'true'">$(DefineConstants);SEAM</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(StoreSource)/EncodeForUri.fs" Link="Store/EncodeForUri.fs" />
+    <Compile Include="$(StoreSource)/Replacement.fs" Link="Store/Replacement.fs" />
+    <Compile Include="$(StoreSource)/Check.fs" Link="Store/Check.fs" />
+    <Compile Include="$(StoreSource)/SparqlEngine.fs" Link="Store/SparqlEngine.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" Version="10.1.404" />
+    <PackageReference Include="dotNetRdf.Core" Version="3.5.2" />
+    <!-- Pins the patched version of a package that dotNetRdf.Core brings in, as the other spikes do. -->
+    <PackageReference Include="AngleSharp" Version="1.11.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
+    <!-- The store's sources name the IRI constants this project generates. -->
+    <ProjectReference Include="../../src/Obrys.Domain/Obrys.Domain.fsproj" />
+  </ItemGroup>
+</Project>

@@ -312,6 +312,8 @@ let private runOn (dataset: Dataset) (model: Model) (command: Command) : string 
         | other -> unexpected "loadTurtle of text the parser refuses" other
     | Plan case ->
         let loaded = loadInto dataset case.Placed
+        let seam = EligibilityFixtures.countingSeam dataset
+        let rebuilt = seam.Rebuilt
 
         let built =
             match eligibilityPlan dataset context (toEligibility case.Condition) with
@@ -323,7 +325,8 @@ let private runOn (dataset: Dataset) (model: Model) (command: Command) : string 
 
         match loaded with
         | Error reason -> unexpected "addTriples of the condition" reason
-        | Ok() when built = expected -> None
+        | Ok() when built = expected && seam.Rebuilt = rebuilt -> None
+        | Ok() when built = expected -> Some "eligibilityPlan asked its copy for a fact it does not hold, and was built again under the lock"
         | Ok() -> Some(sprintf "eligibilityPlan gave %A where the model's reader gives %A" built expected)
     | _ ->
         let text = textOf command |> Option.defaultValue ""

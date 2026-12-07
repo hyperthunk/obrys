@@ -260,7 +260,10 @@ let private some (most: int) (values: Gen<'a>) : Gen<'a list> =
 
 let private triple (subject: Term) (predicate: string) (object: Term) : Triple = { Subject = subject; Predicate = Iri predicate; Object = object }
 
-/// The condition, in every strategy and defect a plan reads: no strategy or two, another wildcard policy, a missing contract, any number of concepts, and a negation in several spellings.
+/// The relation a generated condition may name instead of skos:broader. It is declared a sub-property of skos:broader in some datasets and not in others.
+let private kind = generated + "kind"
+
+/// The condition, in every strategy and defect a plan reads: no strategy or two, another wildcard policy, a missing contract, any number of concepts, a relation named or two, and a negation in several spellings.
 let private conditionTriples: Gen<Triple list> =
     gen {
         let! strategies =
@@ -274,6 +277,8 @@ let private conditionTriples: Gen<Triple list> =
         let! required = some 2 concept
         let! excluded = some 2 concept
         let! negated = Gen.frequency [ 4, Gen.constant []; 1, Gen.elements [ Literal("true", None, Some(xsd + "boolean")); Literal("false", None, Some(xsd + "boolean")); Literal("yes", None, None) ] |> Gen.map List.singleton ]
+        let! relations = Gen.frequency [ 4, Gen.constant []; 3, Gen.constant [ Iri kind ]; 1, Gen.constant [ Iri(skos + "broader") ]; 1, Gen.constant [ Iri kind; Iri(skos + "broader") ] ]
+        let! declared = Gen.elements [ true; true; false ]
 
         return
             [ yield! strategies |> List.map (fun name -> triple generatedCondition (elg + "matchStrategy") (Iri(elg + name)))
@@ -281,7 +286,10 @@ let private conditionTriples: Gen<Triple list> =
               yield! contracts |> List.map (triple generatedCondition (elg + "constrainedByContract"))
               yield! required |> List.map (triple generatedCondition (elg + "requiredConcept"))
               yield! excluded |> List.map (triple generatedCondition (elg + "excludedConcept"))
-              yield! negated |> List.map (triple generatedCondition (elg + "negated")) ]
+              yield! negated |> List.map (triple generatedCondition (elg + "negated"))
+              yield! relations |> List.map (triple generatedCondition (elg + "hierarchyRelation"))
+              if declared then
+                  triple (Iri kind) "http://www.w3.org/2000/01/rdf-schema#subPropertyOf" (Iri(skos + "broader")) ]
     }
 
 /// A binding of a contract to a scheme, for a scope, from a day, and perhaps closed.
@@ -306,7 +314,7 @@ let private bindingTriples (index: int) : Gen<Triple list> =
                   triple (Iri(sprintf "%sclosure%d" generated index)) (voc + "closedAt") (Literal("2026-02-01T00:00:00Z", None, Some(xsd + "dateTime"))) ]
     }
 
-/// A dataset shaped as eligibility reads it, with every kind of term and spelling, each triple put in the default graph or one of three named ones, so one triple may sit in several: a condition, contracts with bound schemes and bindings, members, links of the relation to any term, and noise.
+/// A dataset shaped as eligibility reads it, with every kind of term and spelling, each triple put in the default graph or one of three named ones, so one triple may sit in several: a condition, contracts with bound schemes and bindings, members, links of skos:broader or the named relation to any term, and noise.
 let eligibilityShaped: Gen<(string option * Triple) list> =
     gen {
         let! condition = conditionTriples
@@ -314,7 +322,7 @@ let eligibilityShaped: Gen<(string option * Triple) list> =
         let! bindingCount = Gen.choose (0, 2)
         let! bound' = [ 0 .. bindingCount - 1 ] |> List.map bindingTriples |> Gen.sequenceToList
         let! members = some 10 (Gen.zip concept scheme |> Gen.map (fun (member', inScheme) -> triple member' (skos + "inScheme") inScheme))
-        let! links = some 12 (Gen.zip concept (Gen.frequency [ 6, concept; 1, literal ]) |> Gen.map (fun (lower, upper) -> triple lower (skos + "broader") upper))
+        let! links = some 12 (Gen.zip3 concept (Gen.frequency [ 6, concept; 1, literal ]) (Gen.elements [ skos + "broader"; skos + "broader"; kind ]) |> Gen.map (fun (lower, upper, relation) -> triple lower relation upper))
         let! noise = some 4 (Gen.zip3 concept (Gen.elements [ skos + "inScheme"; skos + "broader"; elg + "requiredConcept"; generated + "p" ]) concept |> Gen.map (fun (s, p, o) -> triple s p o))
         let triples = condition @ bound @ List.concat bound' @ members @ links @ noise
         let! graphs = Gen.listOfLength (List.length triples) (Gen.elements [ None; Some(generated + "g1"); Some(generated + "g2"); Some(generated + "g3") ])
@@ -324,6 +332,19 @@ let eligibilityShaped: Gen<(string option * Triple) list> =
             List.zip graphs triples
             @ (List.zip twice triples |> List.choose (fun (graph, again) -> graph |> Option.map (fun named -> Some named, again)))
     }
+
+/// The seam of a dataset's plans, registered on first use, which counts them and never pauses one.
+let countingSeam (dataset: Dataset) : PlanSeam =
+    planSeams.GetValue(
+        dataset,
+        fun _ ->
+            { Copied = new System.Threading.ManualResetEventSlim(false)
+              Resume = new System.Threading.ManualResetEventSlim(true)
+              LockHeldAtPause = false
+              FromCopy = 0
+              WithinHold = 0
+              Rebuilt = 0 }
+    )
 
 /// A dataset holding triples, each in its graph.
 let datasetOf (placed: (string option * Triple) list) : Dataset =

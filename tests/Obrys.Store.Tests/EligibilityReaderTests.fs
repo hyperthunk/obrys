@@ -86,9 +86,10 @@ let private generatedContexts: ResolutionContext list =
 let tests =
     testList
         "The store's plans for eligibility"
-        [ testPropertyWithConfig enginePropertyConfig "the plan the store builds is the plan over a copy of every quad, for every kind of term, spelling and graph"
+        [ testPropertyWithConfig enginePropertyConfig "the plan the store builds is the plan over a copy of every quad, for every kind of term, spelling and graph, and is built from its own copy outside the lock whenever it reads a scheme"
           <| Prop.forAll (Arb.fromGen EligibilityFixtures.eligibilityShaped) (fun placed ->
               let dataset = EligibilityFixtures.datasetOf placed
+              let seam = EligibilityFixtures.countingSeam dataset
 
               generatedContexts
               |> List.map (fun context ->
@@ -96,7 +97,45 @@ let tests =
                   let expected = oraclePlan dataset context
                   built = expected |> Prop.label (sprintf "At %O the store gave %A where the copy gives %A" context.At built expected))
               |> List.reduce (.&.)
-              |> Prop.classify (generatedContexts |> List.exists (fun context -> Result.isOk (oraclePlan dataset context))) "a plan built")
+              |> (.&.) ((seam.Rebuilt = 0) |> Prop.label (sprintf "%d plans asked their copy for a fact it does not hold and were built again under the lock" seam.Rebuilt))
+              |> (.&.) ((seam.FromCopy + seam.WithinHold = List.length generatedContexts) |> Prop.label (sprintf "the seam counted %d plans from a copy and %d within the hold" seam.FromCopy seam.WithinHold))
+              |> Prop.classify (generatedContexts |> List.exists (fun context -> Result.isOk (oraclePlan dataset context))) "a plan built"
+              |> Prop.classify (seam.FromCopy > 0) "a plan from a copy")
+
+          testCase "a plan that walks a relation its condition names is built from a copy that holds that relation's links"
+          <| fun () ->
+              let named = "https://example.org/obrys/named/"
+              let at (local: string) = SparqlEngine.Iri(named + local)
+              let skos = "http://www.w3.org/2004/02/skos/core#"
+              let elg = "https://www.nebularis.org/neuro-semantic/lattice/eligibility#"
+              let fact (s: SparqlEngine.Term) (p: string) (o: SparqlEngine.Term) : SparqlEngine.Triple = { Subject = s; Predicate = SparqlEngine.Iri p; Object = o }
+              let dataset = Dataset.Create()
+
+              match
+                  addTriples
+                      dataset
+                      None
+                      [ fact (at "kind") "http://www.w3.org/2000/01/rdf-schema#subPropertyOf" (SparqlEngine.Iri(skos + "broader"))
+                        fact (at "top") (skos + "inScheme") (at "scheme")
+                        fact (at "low") (skos + "inScheme") (at "scheme")
+                        fact (at "low") (named + "kind") (at "top")
+                        fact (at "contract") "https://www.nebularis.org/neuro-semantic/lattice/vocabulary#boundScheme" (at "scheme")
+                        fact (at "condition") (elg + "matchStrategy") (SparqlEngine.Iri(elg + "HierarchicalMatch"))
+                        fact (at "condition") (elg + "hierarchyRelation") (at "kind")
+                        fact (at "condition") (elg + "constrainedByContract") (at "contract")
+                        fact (at "condition") (elg + "requiredConcept") (at "top") ]
+              with
+              | Ok() -> ()
+              | Error reason -> failtestf "The triples were refused: %s" reason
+
+              let seam = EligibilityFixtures.countingSeam dataset
+              let offered = [ { Subject = toEligibility (at "question"); Property = toEligibility (at "offers"); Value = toEligibility (at "low") } ]
+
+              match planOn dataset march (toEligibility (at "condition")) with
+              | Ok plan -> Expect.equal (kind (Evaluation.decide plan offered)) "Permitted" "low is beneath top by the named relation."
+              | Error refusal -> failtestf "The plan was refused: %A" refusal
+
+              Expect.equal (seam.FromCopy, seam.Rebuilt, seam.WithinHold) (1, 0, 0) "The plan was built from its copy, and asked it for nothing it did not hold."
 
           testCase "a term converts to eligibility's terms and back unchanged"
           <| fun () ->
