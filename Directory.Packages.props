@@ -12,7 +12,14 @@
     <PackageVersion Include="Expecto.FsCheck" Version="11.1.1" />
     <PackageVersion Include="FsCheck" Version="3.6.0" />
     <PackageVersion Include="FSharp.Core" Version="10.1.404" />
+    <!-- Accepted for the log over SQLite (OB-KDR-008, answer 37), referenced by Obrys.Store.Sqlite alone. -->
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <PackageVersion Include="MSTest" Version="4.5.3" />
+    <!-- The native SQLite library and its bindings, which Microsoft.Data.Sqlite brings in, pinned centrally since SQLite has a history of advisories (OB-KDR-008, answer 29). The version of SQLite they carry is asserted by a test in Obrys.Store.Sqlite.Tests. -->
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+    <PackageVersion Include="SQLitePCLRaw.core" Version="2.1.13" />
+    <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.13" />
+    <PackageVersion Include="SQLitePCLRaw.provider.e_sqlite3" Version="2.1.13" />
     <PackageVersion Include="YoloDev.Expecto.TestSdk" Version="0.16.1" />
   </ItemGroup>
 </Project>
