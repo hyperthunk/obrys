@@ -5,6 +5,7 @@ module Obrys.Store.Tests.RefusalTests
 open Expecto
 open Obrys.Store.Check
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.EngineHarness
 open Obrys.Store.Tests.SpikeCases
 

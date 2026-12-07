@@ -82,4 +82,4 @@ let tests =
               let dataset = SparqlEngine.Dataset.Create()
 
               let result = SparqlEngine.runQuery dataset "SELECT ?e WHERE { BIND(ENCODE_FOR_URI(\"a b\") AS ?e) }"
-              Expect.equal result (Ok(SparqlEngine.Solutions([ "e" ], [ Map.ofList [ "e", SparqlEngine.Literal("a%20b", None, None) ] ]))) "The first query in the process did not give the encoded text." ]
+              Expect.equal result (Ok(SparqlEngine.Solutions([ "e" ], [ Map.ofList [ "e", Terms.Literal("a%20b", None, None) ] ]))) "The first query in the process did not give the encoded text." ]

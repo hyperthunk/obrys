@@ -44,6 +44,24 @@
       <_ObrysNamespacesLine Include="/// The prefix of the estate module." />
       <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
       <_ObrysNamespacesLine Include="let EstatePrefix = &quot;itam&quot;" />
+      <_ObrysNamespacesLine Include="/// The namespace of the store's own values (OB-KDR-008, answer 56)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let Store = Base + &quot;obrys/store#&quot;" />
+      <_ObrysNamespacesLine Include="/// The prefix of the store's values." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let StorePrefix = &quot;obst&quot;" />
+      <_ObrysNamespacesLine Include="/// The profile of an entry while no persistence profile is declared (OB-KDR-008, answer 16)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let NoProfileDeclared = Store + &quot;noProfileDeclared&quot;" />
+      <_ObrysNamespacesLine Include="/// The pack digest of an entry while no LATTICE release is pinned (OB-KDR-008, answer 47)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let NoPackPinned = Store + &quot;noPackPinned&quot;" />
+      <_ObrysNamespacesLine Include="/// The kind of cause of an entry written by the named operation change." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let ChangeCause = Store + &quot;change&quot;" />
+      <_ObrysNamespacesLine Include="/// The node of the hybrid logical clock in a deployment with one writer (OB-KDR-008, answer 58). A token and not an IRI, since it is the last field of a stamp." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let SingleWriterNode = &quot;obst-single&quot;" />
     </ItemGroup>
     <MakeDir Directories="$(BaseIntermediateOutputPath)" />
     <WriteLinesToFile File="$(ObrysNamespacesFile)" Lines="@(_ObrysNamespacesLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />

@@ -2,13 +2,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="AssetStore.fs" />
+    <Compile Include="Terms.fs" />
     <Compile Include="EncodeForUri.fs" />
     <Compile Include="Replacement.fs" />
     <Compile Include="Check.fs" />
-    <Compile Include="SparqlEngine.fs" />
     <Compile Include="LogCompression.fs" />
     <Compile Include="Canonical.fs" />
     <Compile Include="Patch.fs" />
+    <Compile Include="Commit.fs" />
+    <Compile Include="SparqlEngine.fs" />
   </ItemGroup>
   <ItemGroup>
     <!-- The engine module is internal. The tests of it see it through this, and the public surface stays as it was. -->

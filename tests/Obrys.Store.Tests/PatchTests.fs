@@ -13,6 +13,7 @@ open Obrys.Store.Canonical
 open Obrys.Store.Patch
 open Obrys.Store.Log
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.Generators
 open Obrys.Store.Tests.Datasets
 

@@ -4,6 +4,7 @@ module Obrys.Store.Tests.UpstreamTests
 
 open Expecto
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 
 [<Tests>]
 let tests =

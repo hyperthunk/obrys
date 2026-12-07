@@ -135,3 +135,37 @@ let apply (syntax: SparqlQuerySyntax) (text: string) : Outcome =
     | Choice2Of2 message -> NotTokenised message
     | Choice1Of2(Error message) -> SpanMismatch message
     | Choice1Of2(Ok spans) -> Replaced(cut text spans, spans.Length)
+
+/// Every IRI a query or an update names, as written, from the engine's own tokens and before its parser makes any IRI into another form. An IRI in angle brackets is taken as it stands and a prefixed name with its prefix's IRI, and the IRI a prefix declares is not itself listed. A BASE is refused, since resolving a relative IRI is not designed (the OB-3c sketch's section 4).
+let iris (syntax: SparqlQuerySyntax) (text: string) : Result<string list, string> =
+    try
+        use reader = new StringReader(text)
+        let tokeniser = SparqlTokeniser(reader, syntax)
+
+        let rec loop (pending: string option) (prefixes: Map<string, string>) (found: string list) =
+            let token = tokeniser.GetNextToken()
+            let kind = token.TokenType
+            let value' = valueOf token
+
+            if kind = Token.EOF then
+                Ok(List.rev found)
+            elif kind = Token.BASEDIRECTIVE then
+                Error "a BASE is refused, since resolving a relative IRI is not designed"
+            elif kind = Token.PREFIX then
+                loop (Some value') prefixes found
+            else
+                match pending with
+                | Some prefix when kind = Token.URI -> loop None (Map.add prefix value' prefixes) found
+                | _ when kind = Token.URI -> loop None prefixes (value' :: found)
+                | _ when kind = Token.QNAME ->
+                    let colon = value'.IndexOf ':'
+
+                    match (if colon >= 0 then Map.tryFind (value'.Substring(0, colon + 1)) prefixes else None) with
+                    | Some ns -> loop None prefixes ((ns + value'.Substring(colon + 1)) :: found)
+                    // A prefix never declared is left to the parser, which refuses it.
+                    | None -> loop None prefixes found
+                | _ -> loop pending prefixes found
+
+        loop None Map.empty []
+    with :? VDS.RDF.Parsing.RdfParseException as error ->
+        Error error.Message

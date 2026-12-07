@@ -6,6 +6,7 @@ open Expecto
 open FsCheck
 open FsCheck.FSharp
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.Generators
 open Obrys.Store.Tests.Datasets
 open Obrys.Store.Tests.QuadModel

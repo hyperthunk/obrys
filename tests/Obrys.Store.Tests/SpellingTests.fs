@@ -6,6 +6,7 @@ open Expecto
 open Obrys.Store
 open Obrys.Store.Check
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.EngineHarness
 
 let private header = "PREFIX s: <urn:seed:> "

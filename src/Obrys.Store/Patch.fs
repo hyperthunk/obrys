@@ -124,8 +124,8 @@ let create (added: LogQuad seq) (removed: LogQuad seq) : Result<Patch, PatchRefu
     |> Result.bind (fun added -> sortPart Removed removed |> Result.bind (ofSorted added))
 
 /// A patch of the store's quads, each passed through the acceptance checks first.
-let ofQuads (added: SparqlEngine.Quad seq) (removed: SparqlEngine.Quad seq) : Result<Patch, PatchRefusal> =
-    let accept (part: Part) (quads: SparqlEngine.Quad seq) =
+let ofQuads (added: Terms.Quad seq) (removed: Terms.Quad seq) : Result<Patch, PatchRefusal> =
+    let accept (part: Part) (quads: Terms.Quad seq) =
         quads
         |> Seq.map (fun quad -> acceptQuad quad |> Result.mapError (fun refusal -> TermRefused(part, refusal)))
         |> Seq.fold
@@ -303,3 +303,43 @@ let unseal (caps: Caps) (compressed: CompressedPatch) (stored: PatchDigest) : Re
 
         if computed.Hex <> stored.Hex then Error(DigestDiffers(stored.Hex, computed.Hex))
         else read text |> Result.mapError NotAPatch)
+
+// ---------------------------------------------------------------------------------------------- what a refusal says
+
+let private partName (part: Part) : string =
+    match part with
+    | Added -> "added"
+    | Removed -> "removed"
+
+/// A term's refusal as a caller reads it, naming the term.
+let describeTerm (refusal: TermRefusal) : string =
+    match refusal with
+    | IriRefused(iri, EmptyIri) -> sprintf "the IRI <%s> is empty" iri
+    | IriRefused(iri, ForbiddenCharacter(index, code)) -> sprintf "the IRI <%s> holds U+%04X at %d, which canonical lines forbid" iri code index
+    | IriRefused(iri, Rewritten(Some heldAs)) -> sprintf "the IRI <%s> would be held by the engine as <%s>" iri heldAs
+    | IriRefused(iri, Rewritten None) -> sprintf "the IRI <%s> is not an absolute IRI the engine holds" iri
+    | LoneSurrogate lexical -> sprintf "the literal \"%s\" holds a lone surrogate" lexical
+    | MalformedLanguageTag tag -> sprintf "the language tag %s is malformed" tag
+    | DatatypeAndTagDisagree lexical -> sprintf "the literal \"%s\" has a language tag and a datatype that disagree" lexical
+    | BlankNode id -> sprintf "the blank node _:%s, since no blank node enters a dataset with a log" id
+    | DefaultGraph -> "a quad in the default graph, since every quad of a dataset with a log is in a named graph"
+    | LiteralNotObject lexical -> sprintf "the literal \"%s\" as a subject or a predicate" lexical
+
+/// A patch's refusal as a caller reads it, naming the part and the line or term.
+let describe (refusal: PatchRefusal) : string =
+    match refusal with
+    | TermRefused(part, term) -> sprintf "in the %s part, %s" (partName part) (describeTerm term)
+    | EmptyPatch -> "the patch adds nothing and removes nothing"
+    | DuplicateInPart(part, line) -> sprintf "the %s part holds %s twice" (partName part) line
+    | InBothParts line -> sprintf "both parts hold %s" line
+    | RemovedAbsent line -> sprintf "the removed quad %s is not in the dataset" line
+    | AddedPresent line -> sprintf "the added quad %s is already in the dataset" line
+
+/// Why a stored patch could not be read back, as a reason for a damaged log.
+let describeUnseal (refusal: UnsealRefusal) : string =
+    match refusal with
+    | Unreadable failure -> sprintf "its patch is unreadable, %A" failure
+    | DigestDiffers(stored, computed) -> sprintf "its patch's digest is %s where its text's is %s" stored computed
+    | NotAPatch(Framing(offset, reason)) -> sprintf "its patch's framing is wrong at byte %d, %s" offset reason
+    | NotAPatch(LineRefused(at, line, fault)) -> sprintf "line %d of its %s part, at byte %d, is refused (%A): %s" at.Index (partName at.Part) at.Offset fault line
+    | NotAPatch(RuleBroken rule) -> describe rule

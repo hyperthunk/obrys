@@ -11,6 +11,7 @@ open FsCheck
 open FsCheck.FSharp
 open Obrys.Eligibility
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.Datasets
 
 // ---------------------------------------------------------------------------------------------- commands
@@ -320,6 +321,7 @@ let private runOn (dataset: Dataset) (model: Model) (command: Command) : string 
             | Ok plan -> Ok plan
             | Error(EligibilityRefused refusal) -> Error refusal
             | Error(StoreFault reason) -> failwithf "The store met a node with no term: %s" reason
+            | Error(StoreRefused reason) -> failwithf "The store refused to plan: %s" reason
 
         let expected = modelPlan (step model command) case.Condition
 

@@ -10,6 +10,7 @@ open System
 open FsCheck
 open FsCheck.FSharp
 open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 open Obrys.Store.Tests.Generators
 
 let ns = "https://example.org/obrys/generated/"

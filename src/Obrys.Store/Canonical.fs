@@ -6,7 +6,7 @@ module internal Obrys.Store.Canonical
 
 open System
 open System.Text
-open Obrys.Store.SparqlEngine
+open Obrys.Store.Terms
 
 let xsdString = "http://www.w3.org/2001/XMLSchema#string"
 
