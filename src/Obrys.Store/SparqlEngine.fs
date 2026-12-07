@@ -391,6 +391,23 @@ let private quadsOf (graphs: (string option * IGraph) list) : Result<Quad list, 
 let internal quads (dataset: Dataset) : Result<Quad list, string> =
     read dataset (fun () -> quadsOf (named dataset)) |> Option.defaultValue (Error "the dataset is disposed")
 
+/// One URI object for each of the XML Schema datatypes, made once and shared by every literal of that datatype. A URI is immutable and compares by value, so a literal over a shared one equals and hashes as one over its own, and each saves the object, about 400 bytes once its absolute form has been read (OB-3c6). The table is fixed, so it never grows with what a caller writes.
+let private sharedDatatypes : Map<string, Uri> =
+    [ "string"; "boolean"; "decimal"; "integer"; "double"; "float"; "date"; "time"; "dateTime"; "dateTimeStamp"; "duration"; "dayTimeDuration"; "yearMonthDuration"
+      "gYear"; "gYearMonth"; "gMonth"; "gMonthDay"; "gDay"; "long"; "int"; "short"; "byte"; "nonNegativeInteger"; "positiveInteger"; "nonPositiveInteger"; "negativeInteger"
+      "unsignedLong"; "unsignedInt"; "unsignedShort"; "unsignedByte"; "anyURI"; "hexBinary"; "base64Binary"; "language"; "normalizedString"; "token"; "Name"; "NCName"; "NMTOKEN" ]
+    |> List.map (fun name -> let text = "http://www.w3.org/2001/XMLSchema#" + name in text, Uri text)
+    |> Map.ofList
+
+/// The URI of a literal's datatype, the shared one for an XML Schema datatype, or none where the text is no absolute URI.
+let internal datatypeUri (datatype: string) : Uri option =
+    match Map.tryFind datatype sharedDatatypes with
+    | Some shared -> Some shared
+    | None ->
+        match Uri.TryCreate(datatype, UriKind.Absolute) with
+        | true, NonNull made -> Some made
+        | _ -> None
+
 /// The node a term names, for a lookup, or none where no node of the engine can be made from it, so no stored triple holds it.
 let private toNode (term: Term) : INode option =
     match term with
@@ -401,9 +418,9 @@ let private toNode (term: Term) : INode option =
     | Blank id -> Some(BlankNode id :> INode)
     | Literal(lexical, Some language, _) -> Some(LiteralNode(lexical, language, false) :> INode)
     | Literal(lexical, None, Some datatype) ->
-        match Uri.TryCreate(datatype, UriKind.Absolute) with
-        | true, made -> Some(LiteralNode(lexical, made, false) :> INode)
-        | _ -> None
+        match datatypeUri datatype with
+        | Some made -> Some(LiteralNode(lexical, made, false) :> INode)
+        | None -> None
     | Literal(lexical, None, None) -> Some(LiteralNode(lexical, false) :> INode)
 
 /// Raised by a lookup that meets a stored node with no term, and turned into a fault by `eligibilityPlan`. A node of that kind cannot enter through the store's operations, so it is a fault and never a refusal.
@@ -1203,9 +1220,7 @@ let private countIn (store: TripleStore) (name: string) : int64 =
 let private nextSequence (backing: Backing) : int64 = backing.Head |> Option.map (fun p -> p.Sequence.Value + 1L) |> Option.defaultValue 1L
 
 /// A batch of stage then publish, beginning an import or continuing one, staged in the store or built apart.
-let private staging (adopting: bool) (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
-    let kind = if adopting then Obrys.Domain.Namespaces.AdoptCause else Obrys.Domain.Namespaces.StageCause
-
+let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
     match batch with
     | Begin(settings, request, available) ->
         match Imports.acceptRequest request, Imports.unitOf settings request, request.QuadCount with
@@ -1264,18 +1279,22 @@ let private staging (adopting: bool) (dataset: Dataset) (metadata: CommitMetadat
 
 /// The named operation `stage`. A batch of quads into a graph no reader reads, for stage then publish (answer 31). The first batch begins the import: its unit must be stage then publish, it must state its quad count (answer 56), no other import may be open on its graph, and where it replaces a graph readers see, the old graph and the new must fit the memory estimate, or it is refused and names batches in place as the unit that fits. The graph is staged in the dataset's store under a name derived from the logical name and the sequence of the first batch, and each batch applies under the write lock. Readers see nothing of it until `publish`.
 let stage (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
-    staging false dataset metadata batch triples
+    staging false Obrys.Domain.Namespaces.StageCause dataset metadata batch triples
+
+/// `adopt` writing entries whose cause is of the kind given, one of `Commit.causeKinds`, for the operations built over it (`Initialise`).
+let internal adoptOfKind (kind: string) (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
+    staging true kind dataset metadata batch triples
 
 /// The named operation `adopt`. A batch of a whole new named graph built apart from the dataset under its staged name, for stage then publish (answer 31). It is `stage` but for two things: its graph is refused where readers see quads of it, and its batches are applied to the graph built apart with no lock of the dataset, so readers never wait for one. The writer mutex is released between batches, so an edit can run between two. Its `publish` adds the graph to the store by reference in one step.
 let adopt (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
-    staging true dataset metadata batch triples
+    adoptOfKind Obrys.Domain.Namespaces.AdoptCause dataset metadata batch triples
 
-/// The named operation `publish`. One small entry of control triples that makes a staged graph live under its logical name and retires the graph it replaces, if that holds any quads (answer 50). Before it, the count and the order-independent digest its batches recorded are compared with the graph about to be made live, and a difference refuses it (answer 59). An adoption's graph is added to the store by reference under the write lock.
-let publish (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Result<Position, DatasetFailure> =
+/// `publish` writing an entry whose cause is of the kind given, one of `Commit.causeKinds`, for the operations built over it (`Initialise`).
+let internal publishOfKind (kind: string) (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Result<Position, DatasetFailure> =
     match import.Held with
     | InPlace _ -> refuse (UnitDiffers BatchesInPlace)
     | Staged(logical, staged) ->
-        commit dataset Obrys.Domain.Namespaces.PublishCause metadata (fun backing ->
+        commit dataset kind metadata (fun backing ->
             let control = backing.Control
 
             match Map.tryFind staged.Text control.StagedFor, Map.tryFind staged.Text control.Counts, Map.tryFind staged.Text control.Digests with
@@ -1310,6 +1329,10 @@ let publish (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Res
                             |> Result.map (fun patch -> patch, { inStore with Adopting = (if isApart then Some staged.Text else None) }, ())
             | _ -> refuse (NotOpen logical.Text))
         |> Result.map fst
+
+/// The named operation `publish`. One small entry of control triples that makes a staged graph live under its logical name and retires the graph it replaces, if that holds any quads (answer 50). Before it, the count and the order-independent digest its batches recorded are compared with the graph about to be made live, and a difference refuses it (answer 59). An adoption's graph is added to the store by reference under the write lock.
+let publish (dataset: Dataset) (metadata: CommitMetadata) (import: Import) : Result<Position, DatasetFailure> =
+    publishOfKind Obrys.Domain.Namespaces.PublishCause dataset metadata import
 
 /// The named operation `retire`. Removes up to a limit of the quads of the graphs a publish retired from a logical name, which no reader sees, and the retired marker of each graph it empties. Gives the position and the count of retired quads left.
 let retire (dataset: Dataset) (metadata: CommitMetadata) (graph: string) (limit: int) : Result<Position * int64, DatasetFailure> =
