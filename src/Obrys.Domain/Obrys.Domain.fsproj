@@ -62,6 +62,9 @@
       <_ObrysNamespacesLine Include="/// The node of the hybrid logical clock in a deployment with one writer (OB-KDR-008, answer 58). A token and not an IRI, since it is the last field of a stamp." />
       <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
       <_ObrysNamespacesLine Include="let SingleWriterNode = &quot;obst-single&quot;" />
+      <_ObrysNamespacesLine Include="/// The kind of cause of an entry written by initialise, the first entries of a new deployment (OB-KDR-008, answer 1)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let InitialiseCause = Store + &quot;initialise&quot;" />
     </ItemGroup>
     <MakeDir Directories="$(BaseIntermediateOutputPath)" />
     <WriteLinesToFile File="$(ObrysNamespacesFile)" Lines="@(_ObrysNamespacesLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />

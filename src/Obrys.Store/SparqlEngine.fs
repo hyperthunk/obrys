@@ -858,7 +858,11 @@ let position (dataset: Dataset) : Result<Position option, DatasetFailure> =
 /// The named operation `change`. Adds and removes quads of live graphs, as a patch the caller computed against the state it read, under the commit metadata it gives, and gives the position of the entry it wrote, or a refusal as a value (OB-KDR-008, answer 49, the sketch's section 4).
 ///
 /// The patch is checked at the door first, every term accepted, every quad in a named graph and the parts disjoint and not both empty. Then, with the writer mutex held, the patch rules are checked against the dataset under the read lock, the entry is appended with no lock of the dataset held, and only on a committed append is the patch applied under the write lock. A lost race or a moved epoch changes nothing and leaves the dataset refusing writes until it is opened again. An apply that fails after the commit marks the dataset faulted.
-let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+let rec change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
+    changeOfKind Obrys.Domain.Namespaces.ChangeCause dataset metadata added removed
+
+/// `change` writing an entry whose cause is of the kind given, one of `Commit.causeKinds`, for the operations built over it (`Initialise`).
+and internal changeOfKind (kind: string) (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (removed: Quad list) : Result<Position, DatasetFailure> =
     match dataset.Backing with
     | None -> Error NotBackedByLog
     | Some backing ->
@@ -875,7 +879,7 @@ let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (rem
                     | Error reason -> Error(MetadataRefused reason)
                     | Ok stamp ->
                         let entry =
-                            LogText.create "metadata" (Commit.write (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamp))
+                            LogText.create "metadata" (Commit.write (Commit.record kind metadata stamp))
                             |> Result.mapError LogRefused
                             |> Result.bind (fun text ->
                                 Patch.seal backing.Log.Caps patch
@@ -932,6 +936,12 @@ let change (dataset: Dataset) (metadata: CommitMetadata) (added: Quad list) (rem
                                         let reason = sprintf "the dataset was disposed between the append at %d and its apply" position.Sequence.Value
                                         backing.Health <- Health.Faulted reason
                                         Error(Faulted reason))
+
+/// The caps of the dataset's log, none for a dataset with no log.
+let internal logCaps (dataset: Dataset) : Caps option = dataset.Backing |> Option.map (fun backing -> backing.Log.Caps)
+
+/// Runs a body with the dataset's writer mutex held, so no other write of this process comes between the named writes it makes (`Initialise`). The mutex is reentrant, and the body never holds the reader-writer lock.
+let internal holdingWriter (dataset: Dataset) (body: unit -> 'a) : 'a = lock dataset.Writer body
 
 /// The query the probe runs. A constant, never built from a value (PRI-55).
 [<Literal>]

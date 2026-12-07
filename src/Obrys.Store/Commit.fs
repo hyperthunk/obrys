@@ -109,7 +109,7 @@ module CommitMetadata =
 let internal Format = 1
 
 /// The kinds of cause this build writes. OB-3c4 and OB-3c5 add theirs.
-let internal causeKinds: string list = [ Obrys.Domain.Namespaces.ChangeCause ]
+let internal causeKinds: string list = [ Obrys.Domain.Namespaces.ChangeCause; Obrys.Domain.Namespaces.InitialiseCause ]
 
 /// The text of a time as an entry holds it, UTC to the tick, which is every digit the host's value holds.
 let internal timeText (time: DateTimeOffset) : string =
