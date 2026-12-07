@@ -39,3 +39,18 @@ jobs:
         run: dotnet build --no-restore --configuration Release
       - name: Test
         run: dotnet test --no-build --configuration Release
+      # Coverage runs on the Linux leg alone (OB-KDR-005, addendum of 2026-12-07, Proposed). The figures do not depend on the system, since no code of ours branches on it, and the plain test step above stays the evidence on both.
+      - name: Coverage
+        if: matrix.os == 'ubuntu-latest'
+        run: dotnet fsi tools/coverage.fsx --no-build
+      - name: Coverage summary
+        if: always() && matrix.os == 'ubuntu-latest' && hashFiles('artifacts/coverage/report/SummaryGithub.md') != ''
+        run: cat artifacts/coverage/report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the coverage report
+        if: always() && matrix.os == 'ubuntu-latest' && hashFiles('artifacts/coverage/report/index.html') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: artifacts/coverage/report
+          if-no-files-found: error
+          retention-days: 14
