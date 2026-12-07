@@ -15,6 +15,7 @@
     <Compile Include="PackageTests.fs" />
     <Compile Include="EligibilityPlanTests.fs" />
     <Compile Include="StorageTests.fs" />
+    <Compile Include="OperationsTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Expecto" />
