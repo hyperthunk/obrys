@@ -1,0 +1,31 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The store's own source files, compiled into this program, since the patch's modules are internal to the store and the store's surface stays as it is. Nothing is copied. -->
+    <Compile Include="../../src/Obrys.Store/EncodeForUri.fs" />
+    <Compile Include="../../src/Obrys.Store/Replacement.fs" />
+    <Compile Include="../../src/Obrys.Store/Check.fs" />
+    <Compile Include="../../src/Obrys.Store/SparqlEngine.fs" />
+    <Compile Include="../../src/Obrys.Store/LogCompression.fs" />
+    <Compile Include="../../src/Obrys.Store/Canonical.fs" />
+    <Compile Include="../../src/Obrys.Store/Patch.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="dotNetRdf.Core" Version="3.5.2" />
+    <!-- The engine's transitive package at the release the root pins, which clears its advisory. -->
+    <PackageReference Include="AngleSharp" Version="1.11.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Obrys.Domain/Obrys.Domain.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Store.Log/Obrys.Store.Log.fsproj" />
+  </ItemGroup>
+</Project>
