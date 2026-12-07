@@ -86,9 +86,10 @@ let private generatedContexts: ResolutionContext list =
 let tests =
     testList
         "The store's plans for eligibility"
-        [ testPropertyWithConfig enginePropertyConfig "the plan the store builds is the plan over a copy of every quad, for every kind of term, spelling and graph"
+        [ testPropertyWithConfig enginePropertyConfig "the plan the store builds is the plan over a copy of every quad, for every kind of term, spelling and graph, and is built from its own copy outside the lock whenever it reads a scheme"
           <| Prop.forAll (Arb.fromGen EligibilityFixtures.eligibilityShaped) (fun placed ->
               let dataset = EligibilityFixtures.datasetOf placed
+              let seam = EligibilityFixtures.countingSeam dataset
 
               generatedContexts
               |> List.map (fun context ->
@@ -96,7 +97,10 @@ let tests =
                   let expected = oraclePlan dataset context
                   built = expected |> Prop.label (sprintf "At %O the store gave %A where the copy gives %A" context.At built expected))
               |> List.reduce (.&.)
-              |> Prop.classify (generatedContexts |> List.exists (fun context -> Result.isOk (oraclePlan dataset context))) "a plan built")
+              |> (.&.) ((seam.Rebuilt = 0) |> Prop.label (sprintf "%d plans asked their copy for a fact it does not hold and were built again under the lock" seam.Rebuilt))
+              |> (.&.) ((seam.FromCopy + seam.WithinHold = List.length generatedContexts) |> Prop.label (sprintf "the seam counted %d plans from a copy and %d within the hold" seam.FromCopy seam.WithinHold))
+              |> Prop.classify (generatedContexts |> List.exists (fun context -> Result.isOk (oraclePlan dataset context))) "a plan built"
+              |> Prop.classify (seam.FromCopy > 0) "a plan from a copy")
 
           testCase "a term converts to eligibility's terms and back unchanged"
           <| fun () ->

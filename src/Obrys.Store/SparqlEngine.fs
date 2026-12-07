@@ -302,13 +302,159 @@ type PlanFailure =
     /// The store met a stored node that has no term, which its operations never write.
     | StoreFault of reason: string
 
-/// The plan for a condition, read from the union of every graph of the dataset, or why there is none (OB-KDR-007). The read lock is held while the plan is built and no write runs beside it, so a plan never sees part of a write. A lookup costs one index lookup in each graph and a copy of what it found, never a copy of the dataset. The plan holds values of our own, and deciding from it reads the dataset no more.
+/// A lookup the plan makes through its reader, the key of a plan's copy.
+type private Lookup =
+    | ObjectsOf of subject: Obrys.Eligibility.Term * property: Obrys.Eligibility.Term
+    | SubjectsOf of property: Obrys.Eligibility.Term * value: Obrys.Eligibility.Term
+
+/// Raised by the reader that takes a plan's copy when the plan first asks for a scheme's members. The copy of that scheme is then taken under the same hold.
+exception private SchemeReached of Obrys.Eligibility.Term
+
+/// Raised by the reader over a plan's copy when the plan asks for something the copy does not hold. The plan is then built again under the read lock, so its result is the one it would have been, and a test counts it.
+exception private NotCopied of string
+
+/// A test's view into `eligibilityPlan` on one dataset, registered in `planSeams` by a test and by no other code. A plan on a dataset with no seam pays one lookup of the table and nothing else.
+type internal PlanSeam =
+    { /// Set by a plan once its copy is taken and the read lock released.
+      Copied: System.Threading.ManualResetEventSlim
+      /// Waited on by a plan between the release of the read lock and its build from the copy. A test that does not pause plans gives it set.
+      Resume: System.Threading.ManualResetEventSlim
+      /// Whether the plan's thread still held the read lock when it set `Copied`.
+      mutable LockHeldAtPause: bool
+      /// Plans built from a copy outside the read lock.
+      mutable FromCopy: int
+      /// Plans that ended inside the hold, since they read no scheme, or were refused or faulted before it.
+      mutable WithinHold: int
+      /// Plans that asked their copy for something it did not hold, and were built again under the read lock.
+      mutable Rebuilt: int }
+
+/// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
+let internal planSeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, PlanSeam>()
+
+/// The three IRIs the copy is taken by. The plan reads a scheme's members by `skos:inScheme`, and walks `skos:broader` or the relation its condition names by `hierarchyRelation` (OB-KDR-007). A test that compares every plan with the plan over a copy of every quad, and counts the plans rebuilt, fails if one of these is wrong.
+let private inScheme = Obrys.Eligibility.Iri "http://www.w3.org/2004/02/skos/core#inScheme"
+
+let private broader = Obrys.Eligibility.Iri "http://www.w3.org/2004/02/skos/core#broader"
+
+let private hierarchyRelation = Obrys.Eligibility.Iri "https://www.nebularis.org/neuro-semantic/lattice/eligibility#hierarchyRelation"
+
+/// The plan for a condition, read from the union of every graph of the dataset, or why there is none (OB-KDR-007, OB-KDR-008 answer 32). Every fact the plan reads is copied under one hold of the read lock, so the plan reads one position of the dataset and never part of a write, and the plan is built from the copy with no lock held, so a write waiting behind it waits for the copy alone (TD-14). The plan holds values of our own, and deciding from it reads the dataset no more.
+///
+/// The copy is taken by running the plan under the hold until it asks for its scheme's members. Each answer it is given on the way is kept. The scheme is then known, and its members and each member's links of the relation are copied, in both directions, with every fact of the condition, which the plan reads again after the scheme. Each answer is the one the reader over the engine's indexes gives, a fault included, so the plan built from the copy is the plan built under the hold. A plan that asks for no scheme ends inside the hold, as before. A plan that asks its copy for something it does not hold is built again under the lock.
 let eligibilityPlan (dataset: Dataset) (context: ResolutionContext) (condition: Obrys.Eligibility.Term) : Result<Plan, PlanFailure> =
-    read dataset (fun () ->
+    let seam =
+        match planSeams.TryGetValue dataset with
+        | true, found -> Some found
+        | _ -> None
+
+    let count (field: PlanSeam -> unit) = Option.iter field seam
+
+    // The copy, written only while the read lock is held and read only after it is released, on this thread alone. Mutable, since it is filled lookup by lookup as the plan asks, and local to this call.
+    let copy = System.Collections.Generic.Dictionary<Lookup, Result<Obrys.Eligibility.Term list, string>>()
+
+    let underLock () : Result<Plan, PlanFailure> =
         try
             Evaluation.plan (IndexReader(graphs dataset)) context condition |> Result.mapError EligibilityRefused
         with Unrepresentable reason ->
-            Error(StoreFault reason))
+            Error(StoreFault reason)
+
+    // Under the hold. Some result where the plan ended there, none where its copy is taken.
+    let taken: Result<Plan, PlanFailure> option =
+        read dataset (fun () ->
+            let live = IndexReader(graphs dataset) :> IGraphReader
+
+            let keep (lookup: Lookup) (answer: unit -> Obrys.Eligibility.Term list) : Result<Obrys.Eligibility.Term list, string> =
+                let found =
+                    try
+                        Ok(answer ())
+                    with Unrepresentable reason ->
+                        Error reason
+
+                copy[lookup] <- found
+                found
+
+            let given (found: Result<Obrys.Eligibility.Term list, string>) =
+                match found with
+                | Ok terms -> terms
+                | Error reason -> raise (Unrepresentable reason)
+
+            let taking =
+                { new IGraphReader with
+                    member _.Objects(subject, property) = keep (ObjectsOf(subject, property)) (fun () -> live.Objects(subject, property)) |> given
+
+                    member _.Subjects(property, value) =
+                        if property = inScheme then
+                            raise (SchemeReached value)
+                        else
+                            keep (SubjectsOf(property, value)) (fun () -> live.Subjects(property, value)) |> given }
+
+            try
+                Some(Evaluation.plan taking context condition |> Result.mapError EligibilityRefused)
+            with
+            | Unrepresentable reason -> Some(Error(StoreFault reason))
+            | SchemeReached scheme ->
+                let members = keep (SubjectsOf(inScheme, scheme)) (fun () -> live.Subjects(inScheme, scheme))
+
+                // The relation the plan walks is skos:broader or the one its condition names, which the plan has read by now if it walks one.
+                let named =
+                    match copy.TryGetValue(ObjectsOf(condition, hierarchyRelation)) with
+                    | true, Ok found -> found
+                    | _ -> []
+
+                for relation in broader :: named |> List.distinct do
+                    for concept in members |> Result.defaultValue [] do
+                        keep (ObjectsOf(concept, relation)) (fun () -> live.Objects(concept, relation)) |> ignore
+                        keep (SubjectsOf(relation, concept)) (fun () -> live.Subjects(relation, concept)) |> ignore
+
+                // Every property the condition holds, so any fact of it the plan reads after the scheme is in the copy, and a property it does not hold is known to be empty.
+                match toNode (toStore condition) with
+                | Some node ->
+                    graphs dataset
+                    |> List.collect (fun graph -> graph.GetTriplesWithSubject node |> Seq.map (fun triple -> triple.Predicate) |> Seq.toList)
+                    |> List.choose (fun predicate -> toTerm predicate |> Result.toOption)
+                    |> List.distinct
+                    |> List.iter (fun property ->
+                        let property = toEligibility property
+                        keep (ObjectsOf(condition, property)) (fun () -> live.Objects(condition, property)) |> ignore)
+                | None -> ()
+
+                None)
+
+    match taken with
+    | Some result ->
+        count (fun found -> System.Threading.Interlocked.Increment(&found.WithinHold) |> ignore)
+        result
+    | None ->
+        count (fun found ->
+            found.LockHeldAtPause <- dataset.Gate.IsReadLockHeld
+            found.Copied.Set()
+            found.Resume.Wait())
+
+        let answer (lookup: Lookup) : Obrys.Eligibility.Term list =
+            match copy.TryGetValue lookup with
+            | true, Ok found -> found
+            | true, Error reason -> raise (Unrepresentable reason)
+            | _ ->
+                match lookup with
+                | ObjectsOf(subject, _) when subject = condition -> []
+                | _ -> raise (NotCopied(sprintf "%A" lookup))
+
+        let fromCopy =
+            { new IGraphReader with
+                member _.Objects(subject, property) = answer (ObjectsOf(subject, property))
+                member _.Subjects(property, value) = answer (SubjectsOf(property, value)) }
+
+        try
+            let built = Evaluation.plan fromCopy context condition |> Result.mapError EligibilityRefused
+            count (fun found -> System.Threading.Interlocked.Increment(&found.FromCopy) |> ignore)
+            built
+        with
+        | Unrepresentable reason ->
+            count (fun found -> System.Threading.Interlocked.Increment(&found.FromCopy) |> ignore)
+            Error(StoreFault reason)
+        | NotCopied _ ->
+            count (fun found -> System.Threading.Interlocked.Increment(&found.Rebuilt) |> ignore)
+            read dataset underLock
 
 let private emptyGraph (name: string option) : Result<IGraph, string> =
     try
