@@ -25,7 +25,9 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-3 | LATTICE at a pinned release, fetched whole, loaded through its catalog, its compilers installed from the fetch | planned | OB-2, OB-KDR-004 |
 | OB-3a | the store on dotNetRDF, with a function of our own in place of one faulty built-in, and a check that refuses what is left | built 2026-12-05 |  |
 | OB-3b | whether the in-memory graph is safe with a writer beside readers | built 2026-12-06 | OB-3a |
-| OB-3c | the log of changes over the database in a single file, its schema, an append that mirrors LATTICE's patch log, and the in-memory graph rebuilt by replay | planned | OB-3b, the single-file database's package decided, the schema spike |
+| OB-3c | the log of changes over the database in a single file, its schema, an append that mirrors LATTICE's patch log, and the in-memory graph rebuilt by replay | building 2026-12-07 | OB-3b, the single-file database's package decided, the schema spike |
+| OB-3c2 | the log's interface and its SQLite project, the schema, the settings read back, the race guard, the cursor, the caps before the driver and the native version pin | building 2026-12-07 | |
+| OB-3m | a plan built outside the lock, from a copy of the scheme's facts taken under a short read | building 2026-12-07 | |
 | OB-3d | a snapshot at an entry of the log, and start-up from it with a replay of the entries after it | planned | OB-3c |
 | OB-3e | the files interface over a folder, a file written first and then the entry that names it, and a sweep of orphan files | planned | OB-3c |
 | OB-3f | the log over PostgreSQL, in a project of its own | planned | OB-3c, the PostgreSQL package decided |
