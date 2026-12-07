@@ -56,6 +56,8 @@ type Command =
     | Backup
     /// Restores the backup at this index among those taken, modulo their number.
     | RestoreBackup of index: int
+    /// Loses the log's file, then restores the backup at this index, so the restore has only the record and the backup to allocate from.
+    | RestoreLost of index: int
 
 /// What the log and its record should hold.
 type private Model =
@@ -66,7 +68,7 @@ type private Model =
       Backups: ((int64 * int64) list * int64 * (int64 * int64) list) list }
 
 let private commandGen: Gen<Command> =
-    Gen.frequency [ 3, Gen.choose (1, 3) |> Gen.map Append; 2, Gen.constant Backup; 2, Gen.choose (0, 9) |> Gen.map RestoreBackup ]
+    Gen.frequency [ 3, Gen.choose (1, 3) |> Gen.map Append; 2, Gen.constant Backup; 2, Gen.choose (0, 9) |> Gen.map RestoreBackup; 1, Gen.choose (0, 9) |> Gen.map RestoreLost ]
 
 let private commandsArb: Arbitrary<Command list> =
     Arb.fromGenShrink (
@@ -97,11 +99,18 @@ let private agrees (commands: Command list) : bool =
             Expect.equal (captured.Head |> Option.map (fun p -> p.Epoch.Value, p.Sequence.Value)) (List.tryLast model.Rows) "The backup holds the log's head."
             backups.Value <- backups.Value @ [ destination ]
             { model with Backups = model.Backups @ [ model.Rows, model.Epoch, model.Epochs ] }
-        | RestoreBackup _ when List.isEmpty backups.Value -> model
-        | RestoreBackup index ->
+        | RestoreBackup _
+        | RestoreLost _ when List.isEmpty backups.Value -> model
+        | RestoreBackup index
+        | RestoreLost index ->
             let chosen = index % List.length backups.Value
             let rows, _, epochs = model.Backups[chosen]
             log.Value.Dispose()
+
+            match command with
+            | RestoreLost _ -> File.Delete path
+            | _ -> ()
+
             let restored = restoreAt path recordPath backups.Value[chosen] |> ok "the restore"
             let next = model.Recorded + 1L
             let began = (rows |> List.tryLast |> Option.map snd |> Option.defaultValue 0L) + 1L
@@ -161,6 +170,10 @@ let tests =
                   "The record of the epoch names the backup's position and the time supplied."
 
               Expect.isFalse (File.Exists(path + ".restoring")) "No staging file is left."
+
+              File.Delete path
+              let third = restoreAt path recordPath backupPath |> ok "the third restore, with the log lost"
+              Expect.equal third.Epoch.Value 4L "With the log lost, the record alone keeps the epoch from being allocated again."
 
           testCase "a restore is refused while a second process holds the log, and changes nothing"
           <| fun () ->
