@@ -301,11 +301,18 @@ Each slice ends green on both systems and has its own Validation Pack. The names
 | OB-3c6 | the measurements of section 8, recorded in the pack beside the spikes' | each measurement run and recorded, and the maintainer has the figures to choose the collector's default | OB-3c4, OB-3m | |
 | OB-3m | a plan built outside the lock (answer 32) | the reader's model and the eligibility laws hold with the copy, `ConcurrencyTests` hold, a write no longer waits for a plan's walk, and the copy's memory is measured | question 21 answered as a slice of its own | OB-3c1, OB-3c2 |
 
+Added on 2026-12-07, from the answers and from what OB-3c2 left unshown.
+
+- **OB-3c3** also builds the hybrid logical clock of answer 58 and its check at replay, and sets `synchronous` explicitly with the other settings read back, since OB-3c2 found it rests on the native build's default.
+- **OB-3c4** also builds answer 59's law over staged content and the publish's check, and answer 60's test that the engine keeps the graph object it is given.
+- **OB-3c6** also shows the build audit refusing a restore, with a package of a known advisory in a project outside the solution, since OB-3c2 asserts the audit's settings alone.
+- **OB-3f** shows safeguard 5 of answer 29, a server connection that verifies its certificate, which does not apply to a file.
+
 OB-3c1, OB-3c2 and OB-3m can start together. OB-3c3 joins the first two. OB-3c4 and OB-3c5 run side by side after it, and OB-3c6 closes the slice. The plan's row for OB-3c is built when OB-3c5 is, and its measurements when OB-3c6 is.
 
 ## Open, for the maintainer
 
-Answered on 2026-12-07 and recorded as answers 42 to 56 of OB-KDR-008, all but question 4, which is still open. Where an answer differs from a leaning below, the answer holds. Question 8 was answered (b), which amends answer 5.
+Answered on 2026-12-07 and recorded as answers 42 to 56 of OB-KDR-008, with question 4 as answer 57. Where an answer differs from a leaning below, the answer holds. Question 8 was answered (b) and then settled as a hybrid logical clock by answer 58, which amends answer 5.
 
 **1. The projects, their names, and where a deployment chooses its database.** (a) `Obrys.Store.Log` for the interface, beside `Obrys.Store.Sqlite`, as section 1 proposes. A database project never sees the engine, even transitively, and each server database adds one project. One more project to keep. (b) The interface inside `Obrys.Store`, with the database project referencing it. One project fewer, and the database project then sees the engine's package transitively, so only a source scan keeps it out. (c) The schema and statements in `Obrys.Store` over the framework's data interfaces, with the database project holding only its connection. The least code, and the dialects' differences leak into the store. On the composition, (i) `Obrys.Application` references the store and every database project and chooses one by configuration, so every build carries every database package. (ii) A host project of its own that composes, which is a change to OB-KDR-003's rule that the web layer depends on the application layer alone. The named writes also need a public term type, which adds a third caller to TD-09. Leaning (a) and (i), with the store's own term type made public in a module apart from the engine, since it keeps the engine out of every database project and asks nothing of OB-KDR-003, and TD-09's decision is already due before OB-5.
 

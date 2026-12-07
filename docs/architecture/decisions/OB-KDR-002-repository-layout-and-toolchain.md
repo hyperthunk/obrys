@@ -61,3 +61,13 @@ A term is written as, for example, `https://www.nebularis.org/governance#Standar
 Accepted by the maintainer, 2026-12-05. Obrys is an application and not part of LATTICE's `neuro-semantic` namespace, so the function of OB-KDR-006 moves from `https://www.nebularis.org/neuro-semantic/obrys/fn#encode-for-uri` to `https://www.nebularis.org/obrys/fn#encode-for-uri`. This replaces the form of the first namespace addendum above, in which every IRI sat under `neuro-semantic/obrys/`.
 
 No IRI of ours is written in code. The base, `https://www.nebularis.org/`, is stated once, as the MSBuild property `ObrysBaseIri` in `Directory.Build.props`. It is build-time configuration, since an IRI is a name fixed for a release and data written under one base must not be read under another by changing a run-time setting. `Obrys.Domain` writes the module `Obrys.Domain.Namespaces` into its intermediate output folder at build, with the base, the function's namespace and IRI, and the namespaces and prefixes of the two modules above. The file is never committed, and every project that needs one of our IRIs reads it there. `Obrys.Domain` is the lowest project that `Obrys.Store` and `Obrys.Application` may reference. `Obrys.Eligibility` names only LATTICE's terms and needs none of it. A test in `tests/Obrys.Store.Tests` fails on a file under `src/` that writes the host outside LATTICE's namespaces, and another pins the function's IRI, so a change of base is seen as a decision.
+
+## Addendum, 2026-12-07: a project for the log's interface and one for each database
+
+Asked for by the maintainer, 2026-12-07, and decided as answer 42 of OB-KDR-008. Two projects join `src/`, with a test project for each under `tests/`.
+
+- **`Obrys.Store.Log`** holds the log's interface, its row and position types, its caps and its refusals. It references no project and no package beyond the language's core library.
+- **`Obrys.Store.Sqlite`** implements the interface over SQLite. It references `Obrys.Store.Log` and the database's driver, and nothing else of ours.
+
+`Obrys.Store` references `Obrys.Store.Log`. `Obrys.Application` will reference each database project and choose one by configuration, from OB-3c3. A database project never references `Obrys.Store` or the engine, even transitively, and a layer test in `tests/Obrys.Store.Tests` holds that. Each further database, PostgreSQL in OB-3f and SQL Server in OB-3k, adds one project of the same shape and no addendum of its own.
+
