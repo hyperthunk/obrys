@@ -290,6 +290,14 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The maintainer may want every spike to rebuild.
 
+### T21. Added after the threat model's revision, a restore overwrites the log before the backup is replayed (TD-21 to TD-25)
+
+- **Choice.** The restore checks the staged copy by SQLite's page check and the log's identity, then replaces the log. It does not replay the copy first, so a backup damaged inside an entry or with a gap in its sequence replaces a good log and fails at the next open. The same revision found four lesser gaps, which are no identity binding a backup, a log and a record to one deployment (TD-22), incomplete path checks (TD-23), no permission model for the files (TD-24) and no digest of the first entries' content (TD-25).
+- **Leaning (the reviewer's).** Replay the staged copy with every check before it replaces the log, as a slice before any deployment restores. TD-22 by an identity written at `create`. TD-23 fixed with it. TD-24 decided with deployment. TD-25 follows T2.
+- **Fact.** Read by the threat model's reviser at `src/Obrys.Store.Sqlite/Restore.fs:262-266` and `:319`, and at `src/Obrys.Store/SparqlEngine.fs:943` and `:952` for the failure at open. Not run, so no test shows the loss.
+- **If otherwise.** The runbook must tell an operator to copy the log before every restore, and a restore stays able to destroy the log it replaces.
+- **Mark.** `expect agreement`, since it is a correctness gap.
+
 ## 2. Earlier answers a pack found wrong or incomplete, with proposed wording
 
 Each is proposed as a dated addendum under the answer, written by the maintainer. None was written by this review.
