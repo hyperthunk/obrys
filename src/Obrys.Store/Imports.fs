@@ -249,19 +249,52 @@ let internal stagedName (logical: LogIri) (sequence: int64) : LogIri =
 /// The digest of no quads.
 let internal emptyDigest: string = String('0', 64)
 
-let private modulus: BigInteger = BigInteger.Pow(BigInteger 2, 256)
+/// A sum modulo 2^256 as four 64-bit words, `High` the most significant. The digest's text is these words in big-endian order, so it is the 64 hex digits the sum as one number gave before (answer 59).
+[<Struct>]
+type private Sum256 = { High: uint64; Upper: uint64; Lower: uint64; Low: uint64 }
 
-let private ofHex (hex: string) : BigInteger = BigInteger.Parse("0" + hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)
+/// The sum a digest's text holds. It takes the forms the sum as one number read, up to 64 hex digits in either case, read as a big-endian number, and the empty text as zero. Any other text is a fault, since the store writes only 64 lower-case digits and the control graph is written by entries' patches alone.
+let private sumOfHex (digest: string) : Sum256 =
+    if digest.Length > 64 then
+        raise (FormatException(sprintf "a digest has at most 64 hex digits, and this one has %d" digest.Length))
 
-let private toHex (value: BigInteger) : string =
-    let text = value.ToString("x", CultureInfo.InvariantCulture).TrimStart('0')
-    text.PadLeft(64, '0')
+    let bytes = Convert.FromHexString(digest.PadLeft(64, '0'))
+    let word (index: int) = Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(ReadOnlySpan<byte>(bytes, index * 8, 8))
 
-/// The order-independent digest of a digest and more quads: the sum, modulo 2^256, of the SHA-256 of each quad's canonical line, in 64 lower-case hex digits (answer 59). A sum and not an exclusive or, so a quad counted twice is not cancelled.
+    { High = word 0; Upper = word 1; Lower = word 2; Low = word 3 }
+
+/// A sum's text, 64 lower-case hex digits.
+let private hexOfSum (sum: Sum256) : string =
+    let bytes = Array.zeroCreate<byte> 32
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 0, 8), sum.High)
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 8, 8), sum.Upper)
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 16, 8), sum.Lower)
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 24, 8), sum.Low)
+    Convert.ToHexStringLower bytes
+
+/// A sum with a 32-byte big-endian value added, modulo 2^256. Each word adds with the carry of the word below it, and the carry out of the highest word is dropped, which is the modulus.
+let private addHash (sum: Sum256) (hash: byte array) : Sum256 =
+    let word (index: int) = Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(ReadOnlySpan<byte>(hash, index * 8, 8))
+
+    // A word's sum with the carry in, and the carry out. At most one of the two additions wraps, since x + y wraps only to at most 2^64 - 2.
+    let inline add (x: uint64) (y: uint64) (carry: uint64) =
+        let partial = x + y
+        let total = partial + carry
+        struct (total, (if partial < x || total < partial then 1UL else 0UL))
+
+    let struct (low, c0) = add sum.Low (word 3) 0UL
+    let struct (lower, c1) = add sum.Lower (word 2) c0
+    let struct (upper, c2) = add sum.Upper (word 1) c1
+    let struct (high, _) = add sum.High (word 0) c2
+    { High = high; Upper = upper; Lower = lower; Low = low }
+
+/// The sum of a digest's text and 32-byte values, as a digest's text. `addToDigest` adds the hashes of quads through it, and the tests hold it to the sum as one number, which it replaced.
+let internal addHashes (digest: string) (hashes: byte array seq) : string =
+    hashes |> Seq.fold addHash (sumOfHex digest) |> hexOfSum
+
+/// The order-independent digest of a digest and more quads: the sum, modulo 2^256, of the SHA-256 of each quad's canonical line, in 64 lower-case hex digits (answer 59). A sum and not an exclusive or, so a quad counted twice is not cancelled. The sum is made in four 64-bit words.
 let internal addToDigest (digest: string) (quads: LogQuad seq) : string =
-    quads
-    |> Seq.fold (fun (sum: BigInteger) quad -> (sum + BigInteger(ReadOnlySpan<byte>(SHA256.HashData(Encoding.UTF8.GetBytes(line quad))), true, true)) % modulus) (ofHex digest)
-    |> toHex
+    quads |> Seq.map (fun quad -> SHA256.HashData(Encoding.UTF8.GetBytes(line quad))) |> addHashes digest
 
 /// The unit an import takes, its own or the configured default.
 let internal unitOf (settings: ImportSettings) (request: ImportRequest) : ImportUnit = request.Unit |> Option.defaultValue settings.DefaultUnit
