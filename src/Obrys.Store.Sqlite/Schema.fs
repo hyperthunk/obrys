@@ -57,9 +57,3 @@ let UpdateEpoch = "UPDATE log_dataset SET epoch = $epoch WHERE id = 1"
 [<Literal>]
 let SelectNativeVersion = "SELECT sqlite_version()"
 
-/// Takes the file's lock at open, so a second process is refused there and not at its first write (answer 53).
-[<Literal>]
-let BeginExclusive = "BEGIN EXCLUSIVE"
-
-[<Literal>]
-let Commit = "COMMIT"

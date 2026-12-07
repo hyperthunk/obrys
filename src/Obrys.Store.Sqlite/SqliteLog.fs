@@ -92,8 +92,8 @@ let private execute (connection: SqliteConnection) (transaction: SqliteTransacti
 
 let private isBusy (e: SqliteException) = e.SqliteErrorCode = Codes.busy || e.SqliteErrorCode = Codes.locked
 
-/// Opens a connection to an existing file, sets each setting, takes the file's lock and reads every setting back.
-let private connect (options: Options) (locking: Locking) : Result<SqliteConnection, OpenFailure> =
+/// Opens a connection to an existing file, sets each setting and reads every setting back. In exclusive locking mode the reads take the file's lock and hold it.
+let private connect (options: Options) (wanted: Setting list) : Result<SqliteConnection, OpenFailure> =
     // A connection of the boundary with ADO.NET, which is imperative by design. It is disposed on every path that does not return it.
     let connection = new SqliteConnection(connectionString options)
 
@@ -103,13 +103,7 @@ let private connect (options: Options) (locking: Locking) : Result<SqliteConnect
 
     try
         connection.Open()
-        let wanted = settings locking
         wanted |> List.iter (fun setting -> setting.Set |> Option.iter (execute connection None))
-
-        if locking = Exclusive then
-            execute connection None Schema.BeginExclusive
-            execute connection None Schema.Commit
-
         let read = wanted |> List.map (fun setting -> setting.Name, scalarText connection setting.Read) |> Map.ofList
 
         match differences wanted read with
@@ -378,13 +372,14 @@ let private checkLog (connection: SqliteConnection) : Result<unit, OpenFailure> 
     with :? SqliteException as e ->
         Error(OpenFault e.Message)
 
-let private openWith (locking: Locking) (options: Options) : Result<ILog, OpenFailure> =
+/// Opens a log expecting the settings given to read back as they say. The tests give a setting a value it cannot read back as, to show the open refuses it.
+let internal openExpecting (wanted: Setting list) (options: Options) : Result<ILog, OpenFailure> =
     validate options
     |> Result.bind (fun options ->
         if not (File.Exists options.Path) then
             Error(FileMissing options.Path)
         else
-            connect options locking
+            connect options wanted
             |> Result.bind (fun connection ->
                 match checkLog connection with
                 | Ok() -> Ok(new SqliteLog(connection, options.Caps) :> ILog)
@@ -393,10 +388,10 @@ let private openWith (locking: Locking) (options: Options) : Result<ILog, OpenFa
                     Error failure))
 
 /// Opens the log at the path, holding the file exclusively. A missing file, a file that is not Obrys's log, another schema version, a setting that reads back otherwise and a file another process holds are each refused.
-let openFile (options: Options) : Result<ILog, OpenFailure> = openWith Exclusive options
+let openFile (options: Options) : Result<ILog, OpenFailure> = openExpecting (settings Exclusive) options
 
 /// Opens the log with the file shared, for the tests that race two connections or two processes at the guard. No deployment opens a log this way (answer 53).
-let internal openShared (options: Options) : Result<ILog, OpenFailure> = openWith Shared options
+let internal openShared (options: Options) : Result<ILog, OpenFailure> = openExpecting (settings Shared) options
 
 /// The create command. Makes a new log at the path, empty, in epoch 1 with the record given, and closes it. A file already at the path is refused, and a log half made is removed.
 let create (options: Options) (record: LogText) : Result<unit, OpenFailure> =
@@ -418,7 +413,7 @@ let create (options: Options) (record: LogText) : Result<unit, OpenFailure> =
             made
             |> Result.bind (fun () ->
                 let result =
-                    connect options Exclusive
+                    connect options (settings Exclusive)
                     |> Result.bind (fun connection ->
                         use connection = connection
 
