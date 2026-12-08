@@ -33,6 +33,7 @@ The repository's first layout is written: the working agreement, the licences, t
 | OB-3c4 | stage, publish, adopt and retire, imports in place with their markers, the control graph, readers that skip what is not live, the memory estimate and the plan's refusal over an open import | built 2026-12-07 | |
 | OB-3c5 | the restore command and the epoch, its record outside the database, and the first entries of a new deployment from a fixture | built 2026-12-07 | |
 | OB-3c6 | the measurements of the log, replay, adoption and the garbage collector, replay's memory explained, the build audit shown refusing, and the first entries moved onto adoption | built 2026-12-07 | |
+| OB-3c7 | the metadata's second format, with a provenance field and the time's offset kept, and a replay that accepts every well-formed pack digest and profile (answers 63 to 65) | building 2026-12-08 | |
 | OB-3m | a plan built outside the lock, from a copy of the scheme's facts taken under a short read | built 2026-12-07 | |
 | OB-3d | a snapshot at an entry of the log, and start-up from it with a replay of the entries after it | planned | OB-3c |
 | OB-3e | the files interface over a folder, a file written first and then the entry that names it, and a sweep of orphan files | planned | OB-3c |
