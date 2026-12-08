@@ -126,7 +126,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `expect a different answer` to the reviewer's leaning. With correctness and robustness first, we expect the maintainer to raise the default now.
 
-### T7. OB-3c6 and OB-3c4, answer 59's check at the publish
+### T7. OB-3c6 and OB-3c4, answer 59's check at the publish (closed 2026-12-08)
+
+**Answered.** The reviewer's leaning, answer 68 of OB-KDR-008. Built on `leaning/publish-check` and merged. The deferrals are debt row TD-26.
 
 **Choice.** The check, a count and an order-independent digest of every quad of the graph about to go live, is made with the writer mutex held and took 5.6 s at a million quads. OB-3c6 offers (a) the sum in four 64-bit words, (b) each distinct IRI accepted once, (c) the check across cores, (d) a and b, (e) the check before the mutex.
 
