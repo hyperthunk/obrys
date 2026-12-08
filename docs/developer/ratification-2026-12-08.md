@@ -50,7 +50,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. LATTICE's own text supports both, and the reviewer expects the maintainer may prefer a refusal.
 
-### T2. OB-3c3, a provenance field in the commit metadata
+### T2. OB-3c3, a provenance field in the commit metadata (closed 2026-12-08)
+
+**Answered.** Add the field, with a required `authority` and an optional `source` digest, recorded as answer 63 of OB-KDR-008. Not yet built.
 
 **Choice.** The metadata holds cause, principal, profile, pack digest, the time and the stamp, and no provenance scope (OB-3c3's "no provenance field in the metadata", kept for that slice).
 
