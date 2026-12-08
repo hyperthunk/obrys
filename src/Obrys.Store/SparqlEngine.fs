@@ -913,7 +913,7 @@ type internal Rebuilt =
       RebuiltStamp: Stamp option
       RebuiltEpoch: Epoch }
 
-/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical with every field in its form, its stamp after the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed.
+/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical in format 1 or 2 with every field in its form and its pack digest and profile well formed and not compared with the ones in force (answer 65), its stamp after the one before, its format not below the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, the authority it records the one its patch gives, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed.
 let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
     let store = new TripleStore()
     let engine = new InMemoryDataset(store, false)
@@ -928,7 +928,8 @@ let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
         |> Result.bind (fun cursor ->
             use cursor = cursor
 
-            let rec fold (head: Position option) (stamp: Stamp option) =
+            // The format of the entry before, since a format 1 entry never follows a format 2 entry.
+            let rec fold (head: Position option) (stamp: Stamp option) (format: int) =
                 let expected = head |> Option.map (fun p -> p.Sequence.Value + 1L) |> Option.defaultValue 1L
 
                 match cursor.Next() with
@@ -948,17 +949,19 @@ let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
                         | Error reason -> damaged sequence (sprintf "its metadata is refused, %s" reason)
                         | Ok recorded when stamp |> Option.exists (fun before -> recorded.Stamp <= before) ->
                             damaged sequence (sprintf "its stamp %s does not rise above the one before it" (Commit.formatStamp recorded.Stamp))
+                        | Ok recorded when Commit.formatNumber recorded.Form < format ->
+                            damaged sequence (sprintf "its metadata is of format %d and follows an entry of format %d" (Commit.formatNumber recorded.Form) format)
                         | Ok recorded ->
                             match Patch.unseal log.Caps row.Entry.Patch row.Entry.Digest with
                             | Error refusal -> damaged sequence (Patch.describeUnseal refusal)
                             | Ok patch ->
-                                match Patch.checkAgainst (holds store) patch with
-                                | Error refusal -> damaged sequence (Patch.describe refusal)
+                                match Commit.agrees recorded patch |> Result.bind (fun () -> Patch.checkAgainst (holds store) patch |> Result.mapError Patch.describe) with
+                                | Error reason -> damaged sequence reason
                                 | Ok() ->
                                     applyTo store engine patch
-                                    fold (Some row.Position) (Some recorded.Stamp)
+                                    fold (Some row.Position) (Some recorded.Stamp) (Commit.formatNumber recorded.Form)
 
-            fold None None
+            fold None None 1
             |> Result.bind (fun (head, stamp) ->
                 // The cursor ends at the head it met when it was opened, and nothing else writes the log while it is held, so the two agree unless the log is damaged.
                 log.Head()
@@ -1130,8 +1133,9 @@ let private commit (dataset: Dataset) (kind: string) (metadata: CommitMetadata) 
                         | Some(Error refusal) -> Error(PatchRefused(Patch.describe refusal))
                         | Some(Ok()) ->
                             let entry =
-                                LogText.create "metadata" (Commit.write (Commit.record kind metadata stamp))
-                                |> Result.mapError LogRefused
+                                Commit.seal (Commit.record kind metadata stamp (Commit.authorityOf patch))
+                                |> Result.mapError MetadataRefused
+                                |> Result.bind (LogText.create "metadata" >> Result.mapError LogRefused)
                                 |> Result.bind (fun text ->
                                     Patch.seal backing.Log.Caps patch
                                     |> Result.mapError LogRefused

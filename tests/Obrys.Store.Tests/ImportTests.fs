@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Imports on a dataset with a log (OB-KDR-008, answers 31, 33, 50, 51, 52, 56, 59 and 60, the OB-3c sketch's sections 4, 5 and 8). The store agrees with its model on generated sequences that mix every named operation with edits, plans and reopens. After every command readers see only live graphs under their logical names, the dataset and the graphs it builds apart equal a replay of its log (answer 59), and a replay's readers see what the live dataset's see. A reopen mid-stage and mid-import in place finds each import open. Each refusal is reached, and the publish's check refuses a graph built apart that lost a quad.
+/// Imports on a dataset with a log (OB-KDR-008, answers 31, 33, 50, 51, 52, 56, 59 and 60, the OB-3c sketch's sections 4, 5 and 8). The store agrees with its model on generated sequences that mix every named operation with edits, plans and reopens. After every command readers see only live graphs under their logical names, the dataset and the graphs it builds apart equal a replay of its log (answer 59), and a replay's readers see what the live dataset's see. A reopen mid-stage and mid-import in place finds each import open. Every entry is in format 2 with the values in force and the authority of its kind (answers 63 and 65). Each refusal is reached, and the publish's check refuses a graph built apart that lost a quad.
 module Obrys.Store.Tests.ImportTests
 
 open Expecto
@@ -58,6 +58,31 @@ let private agrees (expected: Outcome) (actual: Actual) (head: int64) : bool =
 
 let private triplesOf (graph: string) (triples: Triple list) : Quad list = triples |> List.map (fun triple -> { Graph = Some graph; Triple = triple })
 
+/// The authority each kind of entry holds, where its kind decides it. A batch of stage then publish or of an adoption holds content, or only its control quads where it brings no triple, so either.
+let private authorityByKind: Map<string, Authority> =
+    Map
+        [ Obrys.Domain.Namespaces.ChangeCause, Authoritative
+          Obrys.Domain.Namespaces.BatchInPlaceCause, Authoritative
+          Obrys.Domain.Namespaces.RetireCause, Authoritative
+          Obrys.Domain.Namespaces.RollBackInPlaceCause, Authoritative
+          Obrys.Domain.Namespaces.PublishCause, DerivedOperational
+          Obrys.Domain.Namespaces.OpenInPlaceCause, DerivedOperational
+          Obrys.Domain.Namespaces.CloseInPlaceCause, DerivedOperational ]
+
+/// The first entry the door wrote other than in format 2, with the pack digest and the profile in force, no source and the authority of its kind (answers 63 and 65).
+let private doorRefusal (log: ILog) : string option =
+    recordedIn log
+    |> List.tryPick (fun (sequence, recorded) ->
+        match recorded.Form with
+        | Format2 provenance when
+            recorded.PackDigest = packInForce
+            && recorded.Profile = profileInForce
+            && provenance.Source.IsNone
+            && (Map.tryFind recorded.Kind authorityByKind |> Option.forall ((=) provenance.Authority))
+            ->
+            None
+        | _ -> Some(sprintf "the entry at %d holds %A" sequence recorded))
+
 /// Every check made after a command: readers see the model's quads and nothing of a staged, retired or control graph, the head is the model's, the dataset and its graphs built apart equal a replay (answer 59), a replay's readers see what the dataset's see, and the open imports are the model's.
 let private checkAfter (live: Live) (model: Model) : string option =
     let shown = liveQuads live.Dataset
@@ -84,7 +109,7 @@ let private checkAfter (live: Live) (model: Model) : string option =
     elif held <> replayed then Some(sprintf "the dataset and its graphs built apart hold %d quads, and a replay of its log %d (answer 59)" held.Count replayed.Count)
     elif replayReadable <> shown then Some "a replay's readers see other quads than the dataset's"
     elif opened <> modelOpen then Some(sprintf "the open imports are %A where the model has %A" opened modelOpen)
-    else None
+    else doorRefusal live.Log
 
 /// Runs a scenario on a new log and on the model, comparing after every command, and gives the first disagreement.
 let private run (scenario: Scenario) : string option =
