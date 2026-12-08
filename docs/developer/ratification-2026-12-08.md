@@ -36,7 +36,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 ## 1. Items that need thought
 
-### T1. Answer 58, whether a clock gone back is refused (open)
+### T1. Answer 58, whether a clock gone back is refused (closed 2026-12-08)
+
+**Answered.** No refusal. Answer 58 stands, recorded as answer 62 of OB-KDR-008.
 
 **Choice.** An entry holds the time the host gave and a hybrid logical clock stamp that always rises. Nothing is refused when the host's time is earlier than the head's. The alternative is answer 48's refusal, which answer 58 replaced.
 
