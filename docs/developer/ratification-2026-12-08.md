@@ -96,7 +96,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `expect agreement`. Correctness of replay across releases, at small cost.
 
-### T5. OB-3c4, the stated count is required and never compared with what is staged
+### T5. OB-3c4, the stated count is required and never compared with what is staged (closed 2026-12-08)
+
+**Answered.** As leaned, answer 66 of OB-KDR-008. Built on `leaning/import-estimate` and merged.
 
 **Choice.** An import by stage then publish must state its quad count, which feeds the memory estimate, and nothing compares it with the quads staged or published.
 
@@ -108,7 +110,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `expect agreement`. Robustness of the one guard against running out of memory.
 
-### T6. OB-3c6 and OB-3c4, the import estimate's default and what it counts
+### T6. OB-3c6 and OB-3c4, the import estimate's default and what it counts (closed 2026-12-08)
+
+**Answered.** Raise it now, answer 67 of OB-KDR-008, with BL-08 for a persistent store. Built on `leaning/import-estimate` and merged. What `available` means stays open, with the options in that branch's pack.
 
 **Choice.** `ImportSettings.Default` counts 1,288 bytes a quad against 60 percent of the memory available, and counts the old and the new graph together.
 
