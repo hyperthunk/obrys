@@ -417,10 +417,14 @@ let private validRows (count: int) : Row list =
     |> fst
     |> List.rev
 
+/// Opens a dataset over the rows, and checks that the replay a restore runs gives the same verdict and leaves the log open.
 let private replayOf (rows: Result<Row, LogFailure> list) (head: Position option) : Result<unit, OpenFailure> =
     let log = new RowsLog(rows, head, Epoch.first)
     let opened = openDataset log Development |> Result.map dispose
     Expect.isTrue log.Disposed "The log was not disposed."
+    let checkedLog = new RowsLog(rows, head, Epoch.first)
+    Expect.equal (checkReplay checkedLog) opened "The replay a restore runs gave another verdict than opening."
+    Expect.isFalse checkedLog.Disposed "The replay a restore runs disposed the log."
     opened
 
 let private damagedAt (sequence: int64) (fragment: string) (result: Result<unit, OpenFailure>) : unit =
@@ -468,6 +472,9 @@ let damageTests =
               replayOf (ofRows (withEntry 3 notCanonical)) head |> damagedAt 3L "framing"
               // A patch that removes a quad no entry added.
               replayOf (ofRows (withEntry 4 (entryOf Caps.Default (at 4).Entry.Metadata.Text (Patch.create [] [ logQuad "never" "1" ] |> ok "patch")))) head |> damagedAt 4L "not in the dataset"
+              // A control quad the store does not write, which the replay applies and the control graph's check then refuses.
+              let control = acceptQuad { Graph = Some Obrys.Domain.Namespaces.ControlGraph; Triple = (quad "c" "1").Triple } |> ok "a control quad"
+              replayOf (ofRows (withEntry 4 (entryOf Caps.Default (at 4).Entry.Metadata.Text (addOnly [ control ])))) head |> damagedAt 4L "control graph"
               // A row the database found malformed, and one over a cap.
               replayOf [ Ok(at 1); Error(RowMalformed(2L, "a column is empty")) ] head |> damagedAt 2L "column"
               replayOf [ Ok(at 1); Error(TooLarge(Field.Patch, 99L, 1L)) ] head |> damagedAt 2L "cap"

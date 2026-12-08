@@ -37,10 +37,19 @@ module Operations =
             use log = log
             backup log destination)
 
-    /// Restores the backup the operator names in place of the configured log, in a new epoch allocated from the configured epoch record. Refused while a deployment holds the log.
+    /// The store's replay with every check opening applies, as the restore's check of a staged backup.
+    let private replays (log: ILog) : Result<unit, string> =
+        SparqlEngine.checkReplay log
+        |> Result.mapError (fun failure ->
+            match failure with
+            | SparqlEngine.Damaged(sequence, reason) -> sprintf "the entry at sequence %d fails a check, %s" sequence reason
+            | SparqlEngine.LogUnreadable failure -> sprintf "the log could not be read, %A" failure
+            | SparqlEngine.PackNotPinned -> "no LATTICE release is pinned")
+
+    /// Restores the backup the operator names in place of the configured log, in a new epoch allocated from the configured epoch record. Refused while a deployment holds the log, and refused before the log or the record is touched where the backup would not open, by the replay with every check opening applies.
     let restore (storage: StorageSettings) (operator: OperatorSettings) (backupPath: string) (time: DateTimeOffset) : Result<Restore.Restored, string> =
         sqliteOptions storage
-        |> Result.bind (fun options -> Restore.restore options operator.EpochRecord backupPath time |> Result.mapError (sprintf "The log was not restored: %A"))
+        |> Result.bind (fun options -> Restore.restore options operator.EpochRecord backupPath replays time |> Result.mapError (sprintf "The log was not restored: %A"))
 
     /// Writes the first entries of a new deployment's log from the content given, under the release as the cause. OB-3i gives it the shipped vocabularies.
     let initialise (dataset: SparqlEngine.Dataset) (release: string) (principal: string) (time: DateTimeOffset) (content: Quad list) : Result<Position list, string> =

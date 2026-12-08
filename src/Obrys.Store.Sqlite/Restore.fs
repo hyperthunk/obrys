@@ -3,7 +3,7 @@
 ///
 /// **Backup** copies the log through SQLite's backup interface on the connection that holds the file, so it runs beside a deployment that holds the log, between two appends. The copy is a file of its own in rollback journal mode, so it is one file and can be moved as one.
 ///
-/// **Restore** puts a backup in place of the log and begins a new epoch at the next sequence. It holds the log's file exclusively for its length, so it is refused while a deployment holds the log. It allocates the new epoch from the epoch record, a file outside the database (`EpochFile`), so restoring one backup twice gives two epochs. It copies the backup to a staging file beside the log, begins the epoch there, and copies the staging file over the log in one transaction, so the log holds either what it held or the backup in its new epoch, never the backup in an epoch it had before.
+/// **Restore** puts a backup in place of the log and begins a new epoch at the next sequence. It holds the log's file exclusively for its length, so it is refused while a deployment holds the log. It copies the backup to a staging file beside the log and checks the copy there, by SQLite's check of its pages, as Obrys's log, and by the check of a replay its caller gives, before it reads the epoch record or touches the log. It allocates the new epoch from the epoch record, a file outside the database (`EpochFile`), so restoring one backup twice gives two epochs. It begins the epoch in the staging file and copies that over the log in one transaction, so the log holds either what it held or the backup in its new epoch, never the backup in an epoch it had before.
 ///
 /// **Create** makes a new, empty log and its epoch record, and refuses where either exists.
 module Obrys.Store.Sqlite.Restore
@@ -27,7 +27,7 @@ type CommandFailure =
     | LogInUse
     /// A file is already where the backup would be written.
     | BackupExists of path: string
-    /// The backup is missing, is not Obrys's log at this build's schema version, or fails SQLite's check of its pages.
+    /// The backup is missing, is not Obrys's log at this build's schema version, fails SQLite's check of its pages, or does not replay.
     | BackupRefused of reason: string
     /// A file is already where create would write the epoch record.
     | RecordExists of path: string
@@ -238,8 +238,8 @@ let private allocate (record: EpochRecord) (backup: Epoch) (live: Epoch option) 
             | Ok next -> Ok(next, skipped)
             | Error failure -> Error(CommandFault(sprintf "%A" failure))
 
-/// The backup, copied to the staging file and opened there, checked by SQLite's check of its pages and as Obrys's log at this build's schema version. The backup itself is only read, by the copy. The staging log is the caller's to dispose.
-let private stage (options: Options) (staging: string) (backupPath: string) : Result<SqliteLog * SqliteConnection * Captured, CommandFailure> =
+/// The backup, copied to the staging file and opened there, checked by SQLite's check of its pages, as Obrys's log at this build's schema version, and then by the check of a replay given, which reads the staging log and writes nothing. The backup itself is only read, by the copy. The staging log is the caller's to dispose.
+let private stage (options: Options) (staging: string) (backupPath: string) (replays: ILog -> Result<unit, string>) : Result<SqliteLog * SqliteConnection * Captured, CommandFailure> =
     if not (File.Exists backupPath) then
         Error(BackupRefused(sprintf "no file is at %s" backupPath))
     elif File.Exists(backupPath + "-wal") then
@@ -262,12 +262,15 @@ let private stage (options: Options) (staging: string) (backupPath: string) : Re
             match scalarText connection QuickCheck with
             | "ok" ->
                 match captured connection with
-                | Ok position -> Ok(staged, connection, position)
+                | Ok position ->
+                    match replays staged with
+                    | Ok() -> Ok(staged, connection, position)
+                    | Error reason -> refuse (sprintf "it does not replay, %s" reason)
                 | Error reason -> refuse reason
             | found -> refuse (sprintf "SQLite's check of its pages found %s" found))
 
 /// The restore with the log's file held with the locking given. A deployment's is exclusive. The store's tests restore with the file shared, to show a dataset opened before a restore refuses to write after it.
-let internal restoreHolding (locking: Locking) (options: Options) (recordPath: string) (backupPath: string) (time: DateTimeOffset) : Result<Restored, CommandFailure> =
+let internal restoreHolding (locking: Locking) (options: Options) (recordPath: string) (backupPath: string) (replays: ILog -> Result<unit, string>) (time: DateTimeOffset) : Result<Restored, CommandFailure> =
     validate options
     |> Result.mapError LogRefused
     |> Result.bind (fun options ->
@@ -289,7 +292,7 @@ let internal restoreHolding (locking: Locking) (options: Options) (recordPath: s
                 let outcome =
                     try
                         try
-                            stage options staging backupPath
+                            stage options staging backupPath replays
                             |> Result.bind (fun (staged, connection, backup) ->
                                 use staged = staged
 
@@ -345,6 +348,6 @@ let internal restoreHolding (locking: Locking) (options: Options) (recordPath: s
 
                 outcome)))
 
-/// The restore command. Puts the backup at the path given in place of the configured log and begins a new epoch, allocated from the epoch record and recorded there and in the log, at the sequence after the backup's head. Refused while a deployment holds the log, where the record is missing, malformed, behind the log or the backup, or ahead of the log, and where the backup is not Obrys's log or fails SQLite's check. The time is the one the operator's host supplied, written in the record of the epoch.
-let restore (options: Options) (recordPath: string) (backupPath: string) (time: DateTimeOffset) : Result<Restored, CommandFailure> =
-    restoreHolding Exclusive options recordPath backupPath time
+/// The restore command. Puts the backup at the path given in place of the configured log and begins a new epoch, allocated from the epoch record and recorded there and in the log, at the sequence after the backup's head. Refused while a deployment holds the log, where the record is missing, malformed, behind the log or the backup, or ahead of the log, and where the backup is not Obrys's log, fails SQLite's check, or is refused by `replays`. `replays` is given the staged copy before the record is read or the log touched, and is the check opening a dataset applies, which this project does not know, so a refusal leaves the log, the record and the folder as they were. The time is the one the operator's host supplied, written in the record of the epoch.
+let restore (options: Options) (recordPath: string) (backupPath: string) (replays: ILog -> Result<unit, string>) (time: DateTimeOffset) : Result<Restored, CommandFailure> =
+    restoreHolding Exclusive options recordPath backupPath replays time

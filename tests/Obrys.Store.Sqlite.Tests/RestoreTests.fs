@@ -45,8 +45,17 @@ let private recordOf (epoch: int64) (state: EpochState) : EpochRecord = { Epoch 
 let private epochTable (path: string) : string =
     scalar path "SELECT group_concat(epoch || ':' || began_at, ',') FROM (SELECT epoch, began_at FROM log_epoch ORDER BY epoch)"
 
-let private restoreAt (path: string) (recordPath: string) (backupPath: string) : Result<Restored, CommandFailure> =
-    Restore.restore (options path smallCaps) recordPath backupPath time
+/// The check of a replay that accepts every log. This project does not know the store's replay, which the application gives the restore, and these tests' entries are not patches. The tests of a check that refuses are below.
+let private anyLog (_: ILog) : Result<unit, string> = Ok()
+
+let private restoreWith (replays: ILog -> Result<unit, string>) (path: string) (recordPath: string) (backupPath: string) : Result<Restored, CommandFailure> =
+    Restore.restore (options path smallCaps) recordPath backupPath replays time
+
+let private restoreAt (path: string) (recordPath: string) (backupPath: string) : Result<Restored, CommandFailure> = restoreWith anyLog path recordPath backupPath
+
+/// The files of a folder by name, so a test sees a staging or pending file left behind.
+let private filesIn (path: string) : string list =
+    Directory.GetFiles(Path.GetDirectoryName path |> Option.ofObj |> Option.defaultValue "") |> Array.choose (Path.GetFileName >> Option.ofObj) |> Array.sort |> List.ofArray
 
 // ---------------------------------------------------------------------------------------------- the model
 
@@ -393,6 +402,56 @@ let tests =
               Expect.equal (Restore.backup log "relative.db" |> Result.map ignore) (Error(InvalidPath("the backup", "it is not fully qualified: relative.db"))) "A relative path is refused."
               appendMany log 1
               Expect.equal (positions log |> List.length) 4 "The log appends after a backup."
+
+          testCase "a backup the check of a replay refuses is refused before the record is read or the log touched, and leaves the log, the record and the folder as they were"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder
+              let backupPath = folder.File "backup.db"
+
+              (use log = openAt path
+               appendMany log 3
+               Restore.backup log backupPath |> ok "the backup" |> ignore
+               appendMany log 1)
+
+              let seen = ref None
+
+              let refusing (log: ILog) =
+                  seen.Value <- Some(epochOf log, log.Head() |> ok "the head" |> Option.map (fun p -> p.Sequence.Value), log.Caps)
+                  Error "the entry at sequence 2 fails a check"
+
+              let before = File.ReadAllBytes path, File.ReadAllText recordPath, filesIn path
+
+              match restoreWith refusing path recordPath backupPath with
+              | Error(BackupRefused reason) -> Expect.stringContains reason "does not replay, the entry at sequence 2" "The refusal carries the check's reason."
+              | other -> failtestf "The restore gave %A." other
+
+              Expect.equal seen.Value (Some(1L, Some 3L, smallCaps)) "The check was not given the staged backup, in its own epoch, with the log's caps."
+              Expect.equal (File.ReadAllBytes path, File.ReadAllText recordPath, filesIn path) before "The refused restore changed the log, the record or the folder."
+
+              // With the record missing, the refusal is still the backup's, so the check runs before the record is read and no epoch is allocated.
+              File.Move(recordPath, folder.File "aside.epochs")
+              Expect.equal (restoreWith (fun _ -> Error "no") path recordPath backupPath |> Result.map ignore) (Error(BackupRefused "it does not replay, no")) "The check did not run before the record was read."
+              File.Move(folder.File "aside.epochs", recordPath)
+
+              // With the log lost, a refused restore makes no log.
+              File.Delete path
+              Expect.equal (restoreWith (fun _ -> Error "no") path recordPath backupPath |> Result.map ignore) (Error(BackupRefused "it does not replay, no")) "The restore of a lost log."
+              Expect.isFalse (File.Exists path) "A refused restore left a log it made."
+              Expect.equal (recordAt recordPath) (recordOf 1L Begun) "The record moved."
+
+              // A check is not reached by a backup SQLite or the log's identity refuses.
+              let called = ref false
+              File.WriteAllText(folder.File "text.db", "not a database")
+
+              match restoreWith (fun _ -> called.Value <- true; Ok()) path recordPath (folder.File "text.db") with
+              | Error(BackupRefused _) -> Expect.isFalse called.Value "The check ran over a file that is not a log."
+              | other -> failtestf "A file that is not a database gave %A." other
+
+              // The check that accepts lets the restore run.
+              restoreAt path recordPath backupPath |> ok "the restore once the check accepts" |> ignore
+              use log = openAt path
+              Expect.equal (positions log) [ 1L, 1L; 1L, 2L; 1L, 3L ] "The log is the backup."
 
           testCase "create refuses an existing log or record, and makes neither"
           <| fun () ->

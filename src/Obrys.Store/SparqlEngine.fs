@@ -980,21 +980,31 @@ let internal ofRebuilt (rebuilt: Rebuilt) : Dataset =
     dataset.Engine.Flush()
     dataset
 
+/// Replays a log with every check opening a dataset applies, the control graph's among them, and gives what was rebuilt and the control state, or why it would not open.
+let private replayed (log: ILog) : Result<Rebuilt * ControlState, OpenFailure> =
+    rebuild log
+    |> Result.bind (fun rebuilt ->
+        match controlFrom rebuilt.RebuiltStore with
+        | Ok control -> Ok(rebuilt, control)
+        | Error reason ->
+            let last = rebuilt.RebuiltHead |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
+            Error(Damaged(last, sprintf "its control graph is refused, %s" reason)))
+
+/// Whether a log would open, by the replay with every check that opening a dataset applies, for a restore to run over a backup before the backup replaces the log (OB-KDR-008, answer 55). It reads the log and writes nothing, builds the graph in memory as opening does and drops it, and does not dispose the log. Gives the refusal opening would give.
+let checkReplay (log: ILog) : Result<unit, OpenFailure> = replayed log |> Result.map ignore
+
 /// Opens a dataset from its log, replaying every entry with every check, and gives it, or why it was not opened. The dataset owns the log from here, and disposing it closes the log. A log that is refused is disposed. Outside development the log is refused while no LATTICE release is pinned (OB-KDR-008, answer 47).
 let openDataset (log: ILog) (environment: HostEnvironment) : Result<Dataset, OpenFailure> =
     let opened =
         match environment with
         | OutsideDevelopment -> Error PackNotPinned
         | Development ->
-            rebuild log
-            |> Result.bind (fun rebuilt ->
+            replayed log
+            |> Result.map (fun (rebuilt, control) ->
                 let backing = Backing(log, rebuilt.RebuiltEpoch, rebuilt.RebuiltHead, rebuilt.RebuiltStamp)
-
-                match refresh rebuilt.RebuiltStore backing with
-                | Ok() -> Ok(Dataset.WithLog(rebuilt.RebuiltStore, backing))
-                | Error reason ->
-                    let last = rebuilt.RebuiltHead |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
-                    Error(Damaged(last, sprintf "its control graph is refused, %s" reason)))
+                backing.Control <- control
+                backing.View.Replace(visibleIn rebuilt.RebuiltStore control)
+                Dataset.WithLog(rebuilt.RebuiltStore, backing))
 
     if Result.isError opened then
         log.Dispose()

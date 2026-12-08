@@ -25,8 +25,11 @@ let private created (folder: TempFolder) (caps: Caps) : string * string =
     Restore.create { options path with Caps = caps } recordPath baseTime |> ok "create"
     path, recordPath
 
+/// The store's replay with every check opening applies, as the application gives it to a restore.
+let private replays (log: ILog) : Result<unit, string> = checkReplay log |> Result.mapError (sprintf "%A")
+
 let private restoreAt (path: string) (recordPath: string) (backupPath: string) =
-    Restore.restore (options path) recordPath backupPath baseTime
+    Restore.restore (options path) recordPath backupPath replays baseTime
 
 /// The quads of the pool, one for each index, so a change toggles quads by index.
 let private pooled (index: int) : LogQuad = logQuad (sprintf "s%d" index) (sprintf "v%d" index)
@@ -108,7 +111,7 @@ let tests =
               Restore.backup log backupPath |> ok "the backup" |> ignore
               change dataset (metadataAt 2L) [ quad "b" "1" ] [] |> ok "a change after the backup" |> ignore
 
-              let restored = Restore.restoreHolding Settings.Shared (options path) recordPath backupPath baseTime |> ok "the restore beside the dataset"
+              let restored = Restore.restoreHolding Settings.Shared (options path) recordPath backupPath replays baseTime |> ok "the restore beside the dataset"
               Expect.equal (restored.Epoch.Value, restored.BeganAt.Value) (2L, 2L) "The restore begins epoch 2 after the backup's head."
 
               match change dataset (metadataAt 3L) [ quad "c" "1" ] [] with

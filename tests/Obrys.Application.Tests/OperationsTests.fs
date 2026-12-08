@@ -148,7 +148,7 @@ let tests =
 
                             match Operations.restore storage operator backupPath time with
                             | Ok restored -> failtestf "The damaged backup was restored, in epoch %d." restored.Epoch.Value
-                            | Error reason -> Expect.stringContains reason (sprintf "%d" sequence) "The refusal names the entry that does not replay."
+                            | Error reason -> Expect.stringContains reason (sprintf "does not replay, the entry at sequence %d fails a check" sequence) "The refusal names the entry that does not replay."
 
                             Expect.equal (stateOf folder storage operator) before "The refused restore changed the log, the record or the folder."
 

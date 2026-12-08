@@ -43,14 +43,17 @@ A missing log is never created at start-up. `createLog` is how a new deployment 
 
 1. Stop the deployment.
 2. Run `restore` with the backup's path and the time from the host.
-3. Start the deployment. The first open replays every entry and checks each, so a backup that is damaged inside an entry refuses to open there, with its sequence named.
+3. Compare the head the restore reports for the backup with the head the backup command gave when it took it. Nothing in the file shows entries removed from its end, so a backup cut at an entry boundary restores as a backup of an earlier head.
+4. Start the deployment.
 
-The restore holds the log's file for its length. It copies the backup to a staging file beside the log, `<log>.restoring`, begins the new epoch there, and copies the staging file over the log in one transaction, so the log holds what it held or the backup in its new epoch. It needs free disk for two copies of the backup for that time, and takes 8 to 9 ms a MiB. Entries after the backup's head are gone from the log, and the next entry takes the next sequence in the new epoch. A dataset that was open before the restore refuses every write after it, since the epoch moved. Where the log's file is missing, the restore makes it from the backup.
+The restore holds the log's file for its length. It copies the backup to a staging file beside the log, `<log>.restoring`, and checks the copy there before it reads the epoch record or touches the log, by SQLite's check of its pages, as Obrys's log at this schema version, and by the replay with every check opening a dataset applies, each entry's sequence, epoch, metadata, stamp, caps, digest, text and patch rules and the control graph. A backup that would not open is refused with the sequence of the entry that fails, and the log, the record and the folder are as they were. It then begins the new epoch in the staging file and copies that over the log in one transaction, so the log holds what it held or the backup in its new epoch. Entries after the backup's head are gone from the log, and the next entry takes the next sequence in the new epoch. A dataset that was open before the restore refuses every write after it, since the epoch moved. Where the log's file is missing, the restore makes it from the backup.
+
+**What a restore needs.** Free disk for two copies of the backup for its length. The replay builds the backup's graph in memory and drops it, so a restore needs the memory and the time of a start-up over the backup, about 2.4 to 2.7 KiB of heap and 30 µs a quad, about 3 GiB at its peak and 30 s for a million quads ([log-costs](../../spikes/log-costs/README.md)), with the copy's 8 to 9 ms a MiB on top. The deployment is stopped while it runs, and it needs this memory to start on the restored log in any case.
 
 | Refusal | Means | What to do |
 |---|---|---|
 | `LogInUse` | a process holds the log | stop the deployment, then run the restore again |
-| `BackupRefused` | the backup is missing, is not Obrys's log at this build's schema version, fails SQLite's check of its pages, or has a write-ahead file beside it | choose another backup |
+| `BackupRefused` | the backup is missing, is not Obrys's log at this build's schema version, fails SQLite's check of its pages, has a write-ahead file beside it, or does not replay, with the sequence of the entry that fails and the check | choose another backup. The log is unchanged |
 | `RecordMissing` | no epoch record at its path | check the configured path. If the record is lost, write one by hand (below) |
 | `RecordMalformed` | the record is not in its form | write one by hand (below) |
 | `RecordBehind` | the record's epoch is before the log's or the backup's, so it was put back from an older copy, belongs to another log, or lost its last write in a power failure | write one by hand (below) |

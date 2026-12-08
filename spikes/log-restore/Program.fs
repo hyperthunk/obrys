@@ -25,6 +25,9 @@ let entryOf (data: byte array) : Entry =
 
 let ms (watch: Stopwatch) = watch.Elapsed.TotalMilliseconds
 
+/// The check of a replay that accepts every log. The spike's entries are random bytes and not patches, so the store's replay would refuse them, and the spike measures the copy without it.
+let anyLog (_: Obrys.Store.Log.ILog) : Result<unit, string> = Ok()
+
 [<EntryPoint>]
 let main args =
     let root =
@@ -65,10 +68,10 @@ let main args =
                 log.Dispose()
                 let size = (FileInfo backup).Length / int64 mib
                 let watch = Stopwatch.StartNew()
-                let first = Restore.restore (options path) record backup time |> ok "the restore"
+                let first = Restore.restore (options path) record backup anyLog time |> ok "the restore"
                 let restoreMs = ms watch
                 let watch = Stopwatch.StartNew()
-                let second = Restore.restore (options path) record backup time |> ok "the second restore"
+                let second = Restore.restore (options path) record backup anyLog time |> ok "the second restore"
                 let secondMs = ms watch
                 let watch = Stopwatch.StartNew()
                 let reopened = SqliteLog.openFile (options path) |> ok "reopen"

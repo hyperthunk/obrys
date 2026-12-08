@@ -552,6 +552,7 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine.change"
         "Obrys.Store.SparqlEngine.closeInPlace"
         "Obrys.Store.SparqlEngine.eligibilityPlan"
+        "Obrys.Store.SparqlEngine.checkReplay"
         "Obrys.Store.SparqlEngine.openDataset"
         "Obrys.Store.SparqlEngine.openImports"
         "Obrys.Store.SparqlEngine.openInPlace"
