@@ -89,7 +89,8 @@ Each was applied to the committed source, `Obrys.Store.Tests` built and run, and
 
 - **Windows.** Not run. The slice is `built` only once the workflow passes on both systems.
 - **A real pinned pack digest and a declared profile.** Neither exists, so the forms replay accepts are a commitment for OB-3 and for the first profile, not a check against real values (choices 8 and 9).
-- **The figures of `main` after `4108a99`.** `main` has moved since the branch point, with answers 66 to 69 and the merges of `leaning/import-estimate`, `leaning/publish-check` and `leaning/collector`. Nothing here was built or run on a merge with them, and a merge is the maintainer's.
+- **The figures of `main` after `4108a99`.** `main` has moved since the branch point, with answers 66 to 69 and the merges of `leaning/import-estimate`, `leaning/publish-check` and `leaning/collector`. `git merge-tree` of `ob-3c7` with `main` at `175ae4a` reports no conflict. Nothing here was built or run on that merge, and a merge is the maintainer's.
+- **The git hooks.** None is installed in this checkout, so no hook ran at these commits. The checks they run were not run by hand, apart from the grep above.
 - **The cost of the source digest at a deployment's size.** `initialise` already held the whole content as one patch, and now hashes its text once. Not measured.
 - **`vyd misses --near`.** "commit metadata provenance format" answered near, at 0.70, from OB-KDR-008 as one claim, which an entry for each of answers 63 to 65 would carry. "order independent digest of content initialise source" was a miss, which a standard for content digests, naming the order-independent sum of answer 59 and the patch digest of answer 57 with what each is for, would carry. The index's TSD-63 records that rdflib writes `Z` as `+00:00`, which bears on choice 6.
 
