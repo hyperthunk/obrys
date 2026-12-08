@@ -28,7 +28,9 @@ Why does replay hold about 3 KiB a quad where five-million-triples held 1.28 KiB
 
 **Publish.** `publish` adopts `count` new triples into a graph of their own in batches of 15,000, then publishes it, with the publish's hold of the write lock read through the store's test seam. It then builds an equal graph apart and times the publish's check in parts, enumerating the triples, converting them to terms, accepting them as the log's quads, writing each line, SHA-256 of each line and the sum modulo 2^256, and three faster ways to the same digest, each compared with the digest the batches recorded.
 
-**Every orchestrator** (`all-memory`, `all-startup`, `all-gc`, `all-publish`) checks the memory and the disk free before each step, prints `SKIP` for a step that does not fit 60 percent of the memory free, runs each step three times in processes of its own and prints the median with the lowest and highest. A run fails on a wrong result, never on time.
+**Node sharing (TD-20).** `import` fills a dataset of 10,000 `shared` quads, then adopts `count` triples of the shape named into a graph of their own in batches of 15,000, or stages them with `--unit stage`, and publishes it. It gives the heap the import added once its batches are applied and before its publish, and after its publish, each less the heap before it. `all-sharing` runs `startup` and `import` at each shape and size.
+
+**Every orchestrator** (`all-memory`, `all-startup`, `all-gc`, `all-publish`, `all-sharing`) checks the memory and the disk free before each step, prints `SKIP` for a step that does not fit 60 percent of the memory free, runs each step three times in processes of its own and prints the median with the lowest and highest. A run fails on a wrong result, never on time.
 
 ```bash
 cd spikes/log-costs
@@ -38,6 +40,7 @@ bin/Release/net10.0/LogCosts all-memory --size 1000000
 bin/Release/net10.0/LogCosts all-startup
 bin/Release/net10.0/LogCosts all-gc
 bin/Release/net10.0/LogCosts all-publish
+bin/Release/net10.0/LogCosts all-sharing
 ```
 
 ## Found
@@ -148,3 +151,16 @@ The publish's check, answer 59, in parts over an equal graph built apart, ms.
 Each faster way gave the digest the batches recorded, in every run. The conversion at 100,000 is the first in its process and includes the runtime's compilation of the code.
 
 So a publish holds readers off for about a millisecond at every size, and holds other writers off for the length of its check, 5 to 9 s at a million, of which accepting each quad again is the largest part.
+
+### Node sharing, replay and an import of several batches, before and after
+
+`all-sharing` on `main` before and on the branch that shares one node for each distinct term after, three runs each. Bytes a quad, with replay's and the import's peak working set in MiB.
+
+| Shape | Quads | Replay before | Replay after | Import staged before | Import staged after | Import published after | Peak before | Peak after |
+|---|---|---|---|---|---|---|---|---|
+| `shared` | 100,000 | 2,435 | 1,301 | 2,456 | 1,360 | 1,319 | 606 | 510 |
+| `shared` | 1,000,000 | 2,454 | 1,297 | 2,416 | 1,297 | 1,261 | 3,264 | 2,058 |
+| `unique` | 100,000 | 2,787 | 2,331 | 2,823 | 2,650 | 2,368 | 658 | 629 |
+| `unique` | 1,000,000 | 2,766 | 2,310 | 2,799 | 2,616 | 2,343 | 3,709 | 3,541 |
+
+The peaks are the import's. Replay at a million took 31.5 s before and 24.9 s after on `shared`, and 28.9 s and 30.2 s on `unique`. The import at a million took 35.4 s and 32.3 s on `shared`, 35.9 s and 35.7 s on `unique`. Before the publish an import's table holds a key and a node for each distinct term, 273 bytes a quad on `unique` at a million, which the publish frees. With a table for each batch instead, an import at a million staged and published 1,336 bytes a quad on `shared` and staged 2,344 on `unique`, with peaks of 2,111 and 3,369 MiB.
