@@ -874,6 +874,15 @@ let private logQuadsOf (name: string) (graph: IGraph) : Result<Canonical.LogQuad
         |> Result.bind (fun found -> Canonical.acceptQuad { Graph = Some name; Triple = found } |> Result.mapError Patch.describeTerm))
     |> all
 
+/// The quads of a staged graph as the log's quads, for the publish's check, with the acceptance given, which the caller makes for this check alone (answer 59).
+let private stagedQuadsOf (accept: Canonical.OnceAcceptance) (name: string) (graph: IGraph) : Result<Canonical.LogQuad list, string> =
+    graph.Triples
+    |> Seq.toList
+    |> List.map (fun triple ->
+        toTriple triple
+        |> Result.bind (fun found -> Canonical.acceptQuadWith accept.Accept { Graph = Some name; Triple = found } |> Result.mapError Patch.describeTerm))
+    |> all
+
 /// The graph of a store by its name, none where the store holds none, under a lock the caller holds.
 let private graphIn (store: TripleStore) (name: string) : IGraph option =
     let node = UriNode(Uri name) :> IRefNode
@@ -1021,7 +1030,9 @@ type internal ImportSeam =
       /// Set by an adoption's publish to whether the store holds, under the staged name, the very graph object built apart.
       mutable KeptReference: bool option
       /// The time the last entry held the write lock, measured only where a seam is registered and never compared with anything.
-      mutable LastHold: TimeSpan }
+      mutable LastHold: TimeSpan
+      /// The IRIs the last publish's check remembered while it ran, so a test can see the table lived for that check alone.
+      mutable CheckedIris: int option }
 
 /// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
 let internal importSeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ImportSeam>()
@@ -1304,10 +1315,15 @@ let internal publishOfKind (kind: string) (dataset: Dataset) (metadata: CommitMe
             | Some named, Some count, Some digest when named = logical.Text ->
                 let isApart, built = backing.Apart.TryGetValue staged.Text
 
+                // Each distinct IRI is accepted once for this check alone, and the table is dropped with it.
+                let accept = Canonical.OnceAcceptance Canonical.onceLimit
+
                 // A graph built apart is read with the writer mutex alone, since no reader reads it. A staged graph in the store is read under the read lock.
                 let found =
-                    if isApart then Some(logQuadsOf staged.Text built)
-                    else read dataset (fun () -> graphIn dataset.Store staged.Text |> Option.map (logQuadsOf staged.Text) |> Option.defaultValue (Ok []))
+                    if isApart then Some(stagedQuadsOf accept staged.Text built)
+                    else read dataset (fun () -> graphIn dataset.Store staged.Text |> Option.map (stagedQuadsOf accept staged.Text) |> Option.defaultValue (Ok []))
+
+                seamOf dataset |> Option.iter (fun seam -> seam.CheckedIris <- Some accept.Held)
 
                 match found with
                 | None -> Error Closed

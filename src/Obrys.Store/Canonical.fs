@@ -102,8 +102,8 @@ let private wellFormedTag (tag: string) : bool =
         && String.forall isAsciiLetter first
         && rest |> List.forall (fun group -> group.Length > 0 && String.forall (fun c -> isAsciiLetter c || isAsciiDigit c) group)
 
-/// Accepts a literal, writing `xsd:string` plain and a tag in lower case, or refuses it with the reason.
-let acceptLiteral (lexical: string) (language: string option) (datatype: string option) : Result<LogLiteral, TermRefusal> =
+/// Accepts a literal through the acceptance of IRIs given, writing `xsd:string` plain and a tag in lower case, or refuses it with the reason.
+let private acceptLiteralWith (accept: string -> Result<LogIri, TermRefusal>) (lexical: string) (language: string option) (datatype: string option) : Result<LogLiteral, TermRefusal> =
     if not (Obrys.Store.Log.Utf8Text.wellFormed lexical) then
         Error(LoneSurrogate lexical)
     else
@@ -114,36 +114,73 @@ let acceptLiteral (lexical: string) (language: string option) (datatype: string 
         | Some _, Some _ -> Error(DatatypeAndTagDisagree lexical)
         | None, Some found when found = rdfLangString -> Error(DatatypeAndTagDisagree lexical)
         | None, Some found when found = xsdString -> Ok(Plain lexical)
-        | None, Some found -> acceptIri found |> Result.map (fun iri -> Typed(lexical, iri))
+        | None, Some found -> accept found |> Result.map (fun iri -> Typed(lexical, iri))
         | None, None -> Ok(Plain lexical)
 
-/// Accepts a term as an object.
-let acceptObject (term: Term) : Result<LogObject, TermRefusal> =
+/// Accepts a literal, writing `xsd:string` plain and a tag in lower case, or refuses it with the reason.
+let acceptLiteral (lexical: string) (language: string option) (datatype: string option) : Result<LogLiteral, TermRefusal> =
+    acceptLiteralWith acceptIri lexical language datatype
+
+let private acceptObjectWith (accept: string -> Result<LogIri, TermRefusal>) (term: Term) : Result<LogObject, TermRefusal> =
     match term with
-    | Iri iri -> acceptIri iri |> Result.map ObjectIri
-    | Literal(lexical, language, datatype) -> acceptLiteral lexical language datatype |> Result.map ObjectLiteral
+    | Iri iri -> accept iri |> Result.map ObjectIri
+    | Literal(lexical, language, datatype) -> acceptLiteralWith accept lexical language datatype |> Result.map ObjectLiteral
     | Blank id -> Error(BlankNode id)
 
+/// Accepts a term as an object.
+let acceptObject (term: Term) : Result<LogObject, TermRefusal> = acceptObjectWith acceptIri term
+
 /// Accepts a term as a subject or a predicate, which is an IRI.
-let private acceptNode (term: Term) : Result<LogIri, TermRefusal> =
+let private acceptNode (accept: string -> Result<LogIri, TermRefusal>) (term: Term) : Result<LogIri, TermRefusal> =
     match term with
-    | Iri iri -> acceptIri iri
+    | Iri iri -> accept iri
     | Literal(lexical, _, _) -> Error(LiteralNotObject lexical)
     | Blank id -> Error(BlankNode id)
 
-/// Accepts a quad of the store, or refuses it with the first reason found, in the order graph, subject, predicate, object.
-let acceptQuad (quad: Quad) : Result<LogQuad, TermRefusal> =
+/// Accepts a quad of the store through the acceptance of IRIs given, which must give what `acceptIri` gives for every IRI, or refuses it with the first reason found, in the order graph, subject, predicate, object.
+let acceptQuadWith (accept: string -> Result<LogIri, TermRefusal>) (quad: Quad) : Result<LogQuad, TermRefusal> =
     match quad.Graph with
     | None -> Error DefaultGraph
     | Some graph ->
-        acceptIri graph
+        accept graph
         |> Result.bind (fun graph ->
-            acceptNode quad.Triple.Subject
+            acceptNode accept quad.Triple.Subject
             |> Result.bind (fun subject ->
-                acceptNode quad.Triple.Predicate
+                acceptNode accept quad.Triple.Predicate
                 |> Result.bind (fun predicate ->
-                    acceptObject quad.Triple.Object
+                    acceptObjectWith accept quad.Triple.Object
                     |> Result.map (fun object -> { Subject = subject; Predicate = predicate; Object = object; Graph = graph }))))
+
+/// Accepts a quad of the store, or refuses it with the first reason found, in the order graph, subject, predicate, object.
+let acceptQuad (quad: Quad) : Result<LogQuad, TermRefusal> = acceptQuadWith acceptIri quad
+
+/// The most IRIs an `OnceAcceptance` remembers in the publish's check. An entry holds a reference to the IRI's text, which the graph being checked holds already, and takes 28 bytes of the table, which may be twice the entries it holds while it grows, so the limit costs at most about 60 MiB. A graph needs at least a third as many quads as it has distinct IRIs, so a graph that reaches the limit holds about 350,000 quads or more, 800 MiB or more at the store's 2,454 bytes a quad.
+let onceLimit: int = 1 <<< 20
+
+/// An acceptance of IRIs for one check, which runs `acceptIri` once for each distinct IRI it accepts and gives the accepted IRI again for each later occurrence, keyed on the IRI's whole text by ordinal equality. `acceptIri` reads no state and depends on its argument alone, so the answer for a later occurrence is the one `acceptIri` would give. A refused IRI is never remembered and is checked again at each occurrence. At most `limit` IRIs are remembered, and an IRI beyond them is checked at each occurrence. The table lives as long as the value, so a caller makes one for each check and drops it after. Not safe for two threads at once.
+[<Sealed>]
+type OnceAcceptance(limit: int) =
+    // A table mutated in place, local to this value, since it is the hot path of the publish's check (2.5 s to 0.5 s at a million quads in OB-3c6's measure).
+    let accepted = Collections.Generic.Dictionary<string, LogIri>(StringComparer.Ordinal)
+
+    /// What `acceptIri` gives for the IRI.
+    member _.Accept(iri: string) : Result<LogIri, TermRefusal> =
+        if String.IsNullOrEmpty iri then
+            acceptIri iri
+        else
+            match accepted.TryGetValue iri with
+            | true, found -> Ok found
+            | _ ->
+                let result = acceptIri iri
+
+                match result with
+                | Ok found when accepted.Count < limit -> accepted[iri] <- found
+                | _ -> ()
+
+                result
+
+    /// How many IRIs it remembers.
+    member _.Held: int = accepted.Count
 
 /// A quad of the log as a quad of the store, as the store gives a term back.
 let toQuad (quad: LogQuad) : Quad =

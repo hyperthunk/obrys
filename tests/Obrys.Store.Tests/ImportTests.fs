@@ -273,7 +273,7 @@ let exampleTests =
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero }
+                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
                   importSeams.AddOrUpdate(dataset, seam)
                   let import, _ = adopt dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 3L) None, plenty)) (some "a" 2) |> ok "the first batch"
                   change dataset (metadataAt 1L) (triplesOf graphL (some "edit" 1)) [] |> ok "an edit between batches" |> ignore
@@ -431,7 +431,7 @@ let exampleTests =
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero }
+                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
                   importSeams.AddOrUpdate(dataset, seam)
                   let import, _ = adopt dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 3L) None, plenty)) (some "a" 2) |> ok "the first batch"
                   seam.DropNext <- true
@@ -446,4 +446,35 @@ let exampleTests =
                   Expect.isEmpty (shownIn dataset graphM) "Readers see the graph whose publish was refused."
                   let held = heldQuads dataset |> ok "held" |> Set.ofList
                   let replayed = rebuild live.Value.Log |> ok "replay" |> rebuiltQuads |> ok "replayed" |> Set.ofList
-                  Expect.notEqual held replayed "The seeded fault left the dataset equal to a replay, so the law would not catch it.") ]
+                  Expect.notEqual held replayed "The seeded fault left the dataset equal to a replay, so the law would not catch it.")
+
+          testCase "the publish's check accepts each distinct IRI of the staged graph once, with a table that lives for that check alone (answer 59)"
+          <| fun () ->
+              withDataset (fun _ live ->
+                  let dataset = live.Value.Dataset
+                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
+                  importSeams.AddOrUpdate(dataset, seam)
+
+                  // The distinct IRIs of a staged graph's quads, its own name among them.
+                  let irisOf (import: Import) (triples: Triple list) =
+                      let staged =
+                          match import.Held with
+                          | Staged(_, staged) -> staged.Text
+                          | InPlace _ -> failtest "An adoption is staged."
+
+                      let ofTerm (term: Term) =
+                          match term with
+                          | Iri iri -> [ iri ]
+                          | Literal(_, None, Some datatype) when datatype <> xsdString -> [ datatype ]
+                          | _ -> []
+
+                      staged :: (triples |> List.collect (fun triple -> ofTerm triple.Subject @ ofTerm triple.Predicate @ ofTerm triple.Object)) |> List.distinct |> List.length
+
+                  let typed (n: int) = { Subject = Iri(sprintf "https://example.org/obrys/typed/%d" (n % 2)); Predicate = Iri "https://example.org/obrys/p"; Object = Literal(string n, None, Some "http://www.w3.org/2001/XMLSchema#integer") }
+
+                  for graph, triples, at in [ graphL, some "a" 3 @ [ typed 1; typed 2; typed 3 ], 0L; graphM, some "b" 4, 10L ] do
+                      let import, _ = adopt dataset (metadataAt at) (Begin(ImportSettings.Default, request graph (Some(int64 triples.Length)) None, plenty)) triples |> ok "the batch"
+                      publish dataset (metadataAt (at + 1L)) import |> ok "publish" |> ignore
+                      Expect.equal seam.CheckedIris (Some(irisOf import triples)) (sprintf "The check of %s did not remember its graph's distinct IRIs alone." graph)
+
+                  assertLaw live.Value) ]
