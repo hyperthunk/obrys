@@ -408,3 +408,17 @@ Each leaning is the smallest reading that holds, and each fact was checked. Acce
 - **The pack's measurements.** Taken as reported. Where a pack's figures disagree with each other or with the code, it is said (T12).
 - **LATTICE beyond the files named.** On the branch read, ADR-A131 and ADR-A68 were not read, since no item turned on the ledger or on erasure.
 - **The index.** `vyd find` answered weakly for a provenance field on each entry, for refusing a write whose time is behind the head, for an order-independent digest and for test seams. OB-KDR-008's answers 42 to 61 are indexed under one claim, so no answer was found by its own rule. A standard for seams (T10) and a store finding for SQLite would carry the last two.
+
+## 8. Built ahead of ratification, on branches not merged
+
+Each branch is pushed and stands apart from `main`, so a refusal costs a deleted branch. Each holds a Validation Pack under `docs/developer/validation/` with its commands, results, seeded faults and its own choices. None was run on Windows.
+
+| Branch | Items it answers | What it does | Choices it adds |
+|---|---|---|---|
+| `leaning/publish-check` | T7 | the publish's check sums in four 64-bit words and accepts each distinct IRI once, with the same digest. A publish of a million triples takes 3.8 s against 5.5 s | the cache's limit of 2^20 IRIs, and a digest text over 64 digits raising where it was reduced |
+| `leaning/restore-replay-first` | T21, TD-21, TD-23 | a restore replays the staged backup with every check opening applies before the record is read or the log touched, and the path checks are completed | the check passed as a function or the restore in two public halves, a replay in memory or a lighter one, and a backup cut at an entry boundary, which cannot be detected from the file |
+| `leaning/node-sharing` | T9, TD-20 | one engine node for each distinct term, in a table held for a replay, an import or an entry, with the engine's behaviour pinned by tests. Replay holds 1,297 bytes a quad against 2,454 on shared data, and 2,310 against 2,766 where every quad brings new terms | the table held for an import or for a batch, which measured better on one shape of data each |
+| `leaning/import-estimate` | T5, T6 | the default raised to 3,072 bytes a quad, and an import refused when what is staged passes its stated count | the margin, refusal or a new estimate, a new control term `obst:statedCount`, and what "available" means, which nothing computes today |
+| `leaning/collector` | T8 | the web host states server, concurrent and dynamic adaptation, logs the mode at start-up, and has an operator page. Worst read 28.8 ms against 157 ms at a million quads on four cores | the page's place, and whether the host refuses to start in another mode |
+
+Merging more than one needs care. `leaning/node-sharing` and `leaning/collector` both edit the `log-costs` spike, and `leaning/node-sharing` and `leaning/import-estimate` meet in one test's call.
