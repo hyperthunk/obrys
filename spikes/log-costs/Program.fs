@@ -198,7 +198,7 @@ let fill (path: string) (count: int) (quadAt: int -> Quad) (perEntry: int) : int
             let patch = Patch.ofQuads quads [] |> ok "a patch"
             let metadata = metadataAt (int64 e)
             let stamped = Commit.nextStamp metadata.Time stamp |> ok "a stamp"
-            let text = LogText.create "metadata" (Commit.write (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamped)) |> ok "the metadata"
+            let text = LogText.create "metadata" (Commit.seal (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamped Commit.Authoritative) |> ok "the door") |> ok "the metadata"
             let compressed, digest = Patch.seal log.Caps patch |> ok "the seal"
             let position = log.Append({ Epoch = epoch; Head = head |> Option.map (fun p -> p.Sequence) }, { Metadata = text; Patch = compressed; Digest = digest }) |> ok "an append"
             next (e + 1) (Some position) (Some stamped)

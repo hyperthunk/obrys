@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /// The named operation `initialise`, the first entries of a new deployment's log (OB-KDR-008, answer 1, the OB-3c sketch's sections 4 and 5). OB-3i gives it the shipped vocabularies, read from the static files, and until then its content is the caller's, a fixture in the tests.
 ///
-/// Each graph of the content is one adoption (answer 31), its batches then its publish, so readers see each graph whole at its publish and nothing of it before. Every entry's cause is of the kind `obst:initialise`, with the release as the cause's identifier. The graphs are written in the order of their IRIs, and each graph's quads in canonical order, cut into batches whose patch text, with the control quads an adoption's batch carries, fits the log's cap. The writer mutex is held across every entry, so no other write of this process comes between them.
+/// Each graph of the content is one adoption (answer 31), its batches then its publish, so readers see each graph whole at its publish and nothing of it before. Every entry's cause is of the kind `obst:initialise`, with the release as the cause's identifier, and every entry's provenance names as its source the digest of the whole content written as one patch, which depends on the content alone and not on its order or its batches (answer 63). The graphs are written in the order of their IRIs, and each graph's quads in canonical order, cut into batches whose patch text, with the control quads an adoption's batch carries, fits the log's cap. The writer mutex is held across every entry, so no other write of this process comes between them.
 module Obrys.Store.Initialise
 
 open System
@@ -74,10 +74,13 @@ let initialise (dataset: Dataset) (release: string) (principal: string) (time: D
     | Some caps ->
         match CommitMetadata.create release principal time with
         | Error reason -> Error(InputRefused reason)
-        | Ok metadata ->
+        | Ok given ->
             match Patch.ofQuads content [] with
             | Error refusal -> Error(InputRefused(Patch.describe refusal))
             | Ok patch ->
+                // Every entry records the digest of the whole content as its source, the content written as one patch that adds it (TD-25).
+                let metadata = CommitMetadata.withSource (SourceDigest.ofContent patch) given
+
                 match patch.Added |> List.tryFind (fun quad -> ownIri quad.Graph.Text) with
                 | Some quad -> Error(InputRefused(sprintf "the graph <%s> is the store's own, which no caller writes" quad.Graph.Text))
                 | None ->

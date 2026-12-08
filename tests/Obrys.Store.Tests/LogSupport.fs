@@ -69,10 +69,28 @@ let logQuad (subject: string) (value: string) : LogQuad = acceptQuad (quad subje
 
 // ---------------------------------------------------------------------------------------------- entries as the store writes them
 
-/// The metadata text of an entry of `change` at a time after a stamp.
+/// The metadata text of an entry of `change` at a time after a stamp, as the door writes it, format 2 and authoritative.
 let metadataText (millis: int64) (after: Stamp option) : string * Stamp =
     let stamp = nextStamp (at millis) after |> ok "the stamp"
-    Commit.write (Commit.record Obrys.Domain.Namespaces.ChangeCause (metadataAt millis) stamp), stamp
+    Commit.seal (Commit.record Obrys.Domain.Namespaces.ChangeCause (metadataAt millis) stamp Authoritative) |> ok "the door's text", stamp
+
+/// The metadata text of an entry of `change` at a time after a stamp, in format 1, as a build before answer 63 wrote it.
+let format1Text (millis: int64) (after: Stamp option) : string * Stamp =
+    let stamp = nextStamp (at millis) after |> ok "the stamp"
+    let recorded = { Commit.record Obrys.Domain.Namespaces.ChangeCause (metadataAt millis) stamp Authoritative with Form = Format1; RecordedAt = HostTime((at millis).ToUniversalTime()) }
+    Commit.write recorded, stamp
+
+/// Every entry's sequence and metadata, read through the log's cursor.
+let recordedIn (log: ILog) : (int64 * Recorded) list =
+    let cursor = log.ReadFrom Sequence.first |> ok "the cursor"
+    use cursor = cursor
+
+    let rec gather (found: (int64 * Recorded) list) =
+        match cursor.Next() |> ok "a row" with
+        | Some row -> gather ((row.Position.Sequence.Value, Commit.read row.Entry.Metadata.Text |> ok "the metadata") :: found)
+        | None -> List.rev found
+
+    gather []
 
 /// An entry holding this metadata text and this patch, sealed as the store seals it.
 let entryOf (caps: Caps) (metadata: string) (patch: Patch.Patch) : Entry =
