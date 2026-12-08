@@ -66,7 +66,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The maintainer will likely agree to the field and may want a different content for it.
 
-### T3. OB-3c3, the time written in UTC, so the offset the host gave is lost
+### T3. OB-3c3, the time written in UTC, so the offset the host gave is lost (closed 2026-12-08)
+
+**Answered.** Keep the offset, recorded as answer 64 of OB-KDR-008. Not yet built.
 
 **Choice.** The time is written in UTC to the tick, and the offset the host supplied is not kept.
 
@@ -80,7 +82,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. It turns on whether the host's offset is information the maintainer wants kept.
 
-### T4. Found here, replay refuses any pack digest or profile but the one in force
+### T4. Found here, replay refuses any pack digest or profile but the one in force (closed 2026-12-08)
+
+**Answered.** As leaned, recorded as answer 65 of OB-KDR-008. Not yet built.
 
 **Choice.** Not listed by a pack. The metadata's check, which replay runs on every entry, refuses a profile other than `obst:noProfileDeclared` and a pack digest other than `obst:noPackPinned`.
 
