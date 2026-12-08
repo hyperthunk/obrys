@@ -966,7 +966,9 @@ let modes: (string * (string * string) list) list =
       "workstation non-concurrent", [ "DOTNET_gcServer", "0"; "DOTNET_gcConcurrent", "0" ]
       "server concurrent", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "1" ]
       "server concurrent no-adaptation", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "1"; "DOTNET_GCDynamicAdaptationMode", "0" ]
-      "server non-concurrent", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "0" ] ]
+      "server non-concurrent", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "0" ]
+      // The web host's mode as its project sets it (answer 38), each of the three stated rather than left to a default.
+      "server concurrent adaptation", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "1"; "DOTNET_GCDynamicAdaptationMode", "1" ] ]
 
 /// Runs this program again as a child with arguments, an environment and the cores given, echoes its output, and gives its RESULT lines as maps.
 let child (environment: (string * string) list) (cores: int option) (args: string list) : Map<string, string> list =
