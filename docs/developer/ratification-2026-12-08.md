@@ -140,7 +140,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The maintainer has asked twice whether a deferred risk should be its own slice, and (e) is a design change.
 
-### T8. OB-3c6, the collector's default (answer 38)
+### T8. OB-3c6, the collector's default (answer 38) (closed 2026-12-08)
+
+**Answered.** As leaned, answer 69 of OB-KDR-008. Built on `leaning/collector` and merged.
 
 **Choice.** The figures favour the server collector, concurrent, with dynamic adaptation. The default is not set.
 
