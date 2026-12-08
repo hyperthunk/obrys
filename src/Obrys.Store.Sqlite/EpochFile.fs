@@ -97,12 +97,13 @@ let read (path: string) : Result<EpochRecord, ReadFailure> =
 /// The file beside a record's path that a write goes to first.
 let pending (path: string) : string = path + ".pending"
 
-/// Writes the record atomically, to the pending file flushed to the disk and then renamed over the path. With `replace` false a file already at the path is refused, and the pending file is removed.
+/// Writes the record atomically, to the pending file flushed to the disk and then renamed over the path. With `replace` false a file already at the path is refused, and the pending file is removed. A file or a link already at the pending file's path is refused and left as it is, since the write makes the pending file new and never follows a link there or overwrites what another hand put there.
 let write (path: string) (replace: bool) (record: EpochRecord) : Result<unit, string> =
     let temporary = pending path
 
     try
-        (use stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None)
+        // CreateNew refuses any file, directory or link at the path, a dangling link included, and follows none.
+        (use stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)
          let bytes = Encoding.ASCII.GetBytes(format record)
          stream.Write(bytes, 0, bytes.Length)
          stream.Flush true)

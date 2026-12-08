@@ -67,6 +67,15 @@ let private QuickCheck = "PRAGMA quick_check"
 /// The files SQLite keeps beside a database.
 let private companions (path: string) : string list = [ path; path + "-wal"; path + "-shm"; path + "-journal" ]
 
+/// The staging file a restore copies a backup to, beside the log.
+let private stagingOf (log: string) : string = log + ".restoring"
+
+/// Every file the commands manage for a log, its companions and its staging file with its companions, which a restore deletes.
+let private logFiles (log: string) : string list = companions log @ companions (stagingOf log)
+
+/// Every file the commands manage for an epoch record, the record and the pending file its write goes to first.
+let private recordFiles (record: string) : string list = [ record; EpochFile.pending record ]
+
 /// A path from configuration or from the operator, fully qualified, with no NUL. It is used as given and never joined with another value.
 let private qualified (what: string) (path: string) : Result<string, CommandFailure> =
     if String.IsNullOrWhiteSpace path then Error(InvalidPath(what, "it is empty"))
@@ -74,9 +83,8 @@ let private qualified (what: string) (path: string) : Result<string, CommandFail
     elif not (Path.IsPathFullyQualified path) then Error(InvalidPath(what, sprintf "it is not fully qualified: %s" path))
     else Ok(Path.GetFullPath path)
 
-/// Refuses a path that is one of the log's files or their companions. Compared without case, so a file system that ignores case is covered.
-let private apart (what: string) (path: string) (others: string list) : Result<unit, CommandFailure> =
-    let taken = others |> List.collect companions
+/// Refuses a path that is one of the files given. Compared without case, so a file system that ignores case is covered.
+let private apart (what: string) (path: string) (taken: string list) : Result<unit, CommandFailure> =
 
     match taken |> List.tryFind (fun other -> String.Equals(Path.GetFullPath other, path, StringComparison.OrdinalIgnoreCase)) with
     | Some other -> Error(InvalidPath(what, sprintf "it is %s, a file the log or another path of the command uses" other))
@@ -135,7 +143,8 @@ let create (options: Options) (recordPath: string) (time: DateTimeOffset) : Resu
     |> Result.bind (fun options ->
         qualified "the epoch record" recordPath
         |> Result.bind (fun recordPath ->
-            apart "the epoch record" recordPath [ options.Path ]
+            apart "the epoch record" recordPath (logFiles options.Path)
+            |> Result.bind (fun () -> apart "the log" options.Path (recordFiles recordPath))
             |> Result.bind (fun () ->
                 if File.Exists recordPath then
                     Error(RecordExists recordPath)
@@ -163,7 +172,7 @@ let backup (log: ILog) (destination: string) : Result<Captured, CommandFailure> 
         |> Result.bind (fun destination ->
             sqlite.Run(fun connection -> Ok connection.DataSource)
             |> Result.mapError (fun failure -> CommandFault(sprintf "%A" failure))
-            |> Result.bind (fun source -> apart "the backup" destination [ source ])
+            |> Result.bind (fun source -> apart "the backup" destination (logFiles source))
             |> Result.bind (fun () -> claim destination BackupExists)
             |> Result.bind (fun () ->
                 let copied =
@@ -274,14 +283,15 @@ let internal restoreHolding (locking: Locking) (options: Options) (recordPath: s
     validate options
     |> Result.mapError LogRefused
     |> Result.bind (fun options ->
-        let staging = options.Path + ".restoring"
+        let staging = stagingOf options.Path
 
         qualified "the epoch record" recordPath
         |> Result.bind (fun recordPath ->
             qualified "the backup" backupPath
             |> Result.bind (fun backupPath ->
-                apart "the epoch record" recordPath [ options.Path; backupPath; staging ]
-                |> Result.bind (fun () -> apart "the backup" backupPath [ options.Path; staging ])
+                apart "the epoch record" recordPath (logFiles options.Path @ companions backupPath)
+                |> Result.bind (fun () -> apart "the backup" backupPath (logFiles options.Path @ recordFiles recordPath))
+                |> Result.bind (fun () -> apart "the log" options.Path (recordFiles recordPath))
                 |> Result.map (fun () -> recordPath, backupPath)))
         |> Result.bind (fun (recordPath, backupPath) ->
             holdLog locking options

@@ -453,6 +453,74 @@ let tests =
               use log = openAt path
               Expect.equal (positions log) [ 1L, 1L; 1L, 2L; 1L, 3L ] "The log is the backup."
 
+          testCase "no path names a file the commands manage, the staging file and the record's pending file among them"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder
+              let backupPath = folder.File "backup.db"
+              let pendingPath = recordPath + ".pending"
+
+              let invalid (what: string) (result: Result<'a, CommandFailure>) =
+                  match result with
+                  | Error(InvalidPath _) -> ()
+                  | other -> failtestf "%s gave %A." what other
+
+              (use log = openAt path
+               appendMany log 2
+               invalid "A backup to the staging file" (Restore.backup log (path + ".restoring"))
+               invalid "A backup to the staging file's write-ahead file" (Restore.backup log (path + ".restoring-wal"))
+               Restore.backup log backupPath |> ok "the backup" |> ignore)
+
+              let before = File.ReadAllBytes path, File.ReadAllText recordPath, filesIn path
+              invalid "A restore of a backup at the record's pending file" (restoreAt path recordPath pendingPath)
+              invalid "A restore of a log at the record's pending file" (Restore.restore (options pendingPath smallCaps) recordPath backupPath anyLog time)
+              invalid "A restore with the record at the staging file" (restoreAt path (path + ".restoring") backupPath)
+              invalid "A restore with the record at the backup's write-ahead file" (restoreAt path (backupPath + "-wal") backupPath)
+              invalid "A create of a log at the record's pending file" (Restore.create (options (folder.File "y.epochs.pending") smallCaps) (folder.File "y.epochs") time)
+              invalid "A create of a record at the staging file" (Restore.create (options (folder.File "z.db") smallCaps) (folder.File "z.db.restoring") time)
+              Expect.equal (File.ReadAllBytes path, File.ReadAllText recordPath) (let a, b, _ = before in a, b) "A refused command changed the log or the record."
+              Expect.isFalse (File.Exists(folder.File "y.epochs.pending") || File.Exists(folder.File "z.db")) "A refused create made a file."
+
+          testCase "the record's write refuses a file or a link already at its pending file, and follows no link"
+          <| fun () ->
+              use folder = new TempFolder()
+              use outside = new TempFolder()
+              let path, recordPath = created folder
+              let backupPath = folder.File "backup.db"
+              let pendingPath = recordPath + ".pending"
+
+              (use log = openAt path
+               appendMany log 2
+               Restore.backup log backupPath |> ok "the backup" |> ignore)
+
+              let target = outside.File "target.txt"
+              File.WriteAllText(target, "not the record's")
+              File.CreateSymbolicLink(pendingPath, target) |> ignore
+              let before = File.ReadAllBytes path, File.ReadAllText recordPath
+
+              match restoreAt path recordPath backupPath with
+              | Error(CommandFault reason) -> Expect.stringContains reason "pending" "The refusal names the pending file."
+              | other -> failtestf "A restore with a link at the pending file gave %A." other
+
+              Expect.equal (File.ReadAllText target) "not the record's" "The write followed the link."
+              Expect.equal (File.ReadAllBytes path, File.ReadAllText recordPath) before "The refused restore changed the log or the record."
+              Expect.isFalse (File.Exists(path + ".restoring")) "The staging file was left."
+
+              let fresh = folder.File "fresh.db"
+              let freshRecord = folder.File "fresh.epochs"
+              File.CreateSymbolicLink(freshRecord + ".pending", target) |> ignore
+              Expect.isError (Restore.create (options fresh smallCaps) freshRecord time) "A create with a link at the pending file."
+              Expect.equal (File.ReadAllText target) "not the record's" "The create's write followed the link."
+              Expect.isFalse (File.Exists fresh || File.Exists freshRecord) "A refused create left a file."
+
+              // A plain file left at the pending file, as a write that stopped leaves one, is refused and kept, and the restore runs once it is removed.
+              File.Delete pendingPath
+              File.WriteAllText(pendingPath, "left by a write that stopped")
+              Expect.isError (restoreAt path recordPath backupPath) "A restore with a file at the pending file."
+              Expect.equal (File.ReadAllText pendingPath) "left by a write that stopped" "The file at the pending path was overwritten."
+              File.Delete pendingPath
+              restoreAt path recordPath backupPath |> ok "the restore once the pending file is removed" |> ignore
+
           testCase "create refuses an existing log or record, and makes neither"
           <| fun () ->
               use folder = new TempFolder()

@@ -62,6 +62,8 @@ The restore holds the log's file for its length. It copies the backup to a stagi
 
 A restore that stopped part way leaves the record at `allocated`. Run it again. It allocates the epoch after, and reports the one skipped, which no entry holds.
 
+A record is written to `<record>.pending` first and then renamed over the record. A write that stopped between the two leaves that file, and every command that writes the record then refuses with a `CommandFault` that names it, rather than overwrite it or follow a link there. Check that the record reads as expected, remove the pending file, and run the command again. No command takes a path that is one of the files the commands manage, the log, its companions, `<log>.restoring`, the record and `<record>.pending`. The backup command does not know the record's path, so do not name `<record>.pending` as a backup's destination.
+
 **Writing a record by hand.** Find the highest epoch in the log and in every backup that may be restored, with `SELECT max(epoch) FROM log_epoch` on a stopped copy of each, and write the record at that epoch, as allocated. The next restore then begins the epoch after it.
 
 ```text
