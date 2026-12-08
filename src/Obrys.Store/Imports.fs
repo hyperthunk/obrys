@@ -31,8 +31,8 @@ type ImportSettings private (defaultUnit: ImportUnit, bytesPerQuad: int64, memor
         elif memoryPercent < 1 || memoryPercent > 100 then Error(sprintf "the share of memory is 1 to 100 percent, and %d is not" memoryPercent)
         else Ok(ImportSettings(defaultUnit, bytesPerQuad, memoryPercent))
 
-    /// Stage then publish by default (answer 31), 1,288 bytes a quad, which is 6.0 GiB over five million triples in the five-million-triples spike (OB-KDR-008, decision 5), and 60 percent of the memory available, the lock-cost spike's share. Each value is a proposal for the maintainer.
-    static member Default: ImportSettings = ImportSettings(StageThenPublish, 1288L, 60)
+    /// Stage then publish by default (answer 31), 3,072 bytes a quad, and 60 percent of the memory available, the lock-cost spike's share. After a replay the store held 2,454 bytes a quad on data like five-million-triples' and 2,766 on data of distinct terms (OB-3c6), and an adoption of 100,000 to a million quads held 2,416 to 2,456 on the first and 2,799 to 2,823 on the second. 3,072 is 9 percent over the highest, for data whose literals run somewhat longer than the spikes'. Data with much longer literals holds more, about two bytes a character, and its deployment configures its own figure. Each value is a proposal for the maintainer.
+    static member Default: ImportSettings = ImportSettings(StageThenPublish, 3072L, 60)
 
     override _.ToString() = sprintf "ImportSettings(%A, %d bytes a quad, %d%%)" defaultUnit bytesPerQuad memoryPercent
 
@@ -47,6 +47,8 @@ type ImportRefusal =
     | DoesNotFit of needed: int64 * allowed: int64 * fits: ImportUnit
     /// An import by stage then publish that does not state its quad count (answer 56).
     | CountNotStated
+    /// A batch that would take the quads staged over the count the import stated at its first batch, which the memory estimate read. The import stays open with what it staged before.
+    | MoreThanStated of stated: int64 * staged: int64
     /// An adoption into a graph that readers see quads of, since adoption makes a whole new graph live.
     | GraphShowsQuads of graph: string
     /// Another import is open on the graph.
@@ -106,6 +108,8 @@ type internal ControlState =
       Counts: Map<string, int64>
       /// Each staged graph's digest of quads, as its batches recorded it.
       Digests: Map<string, string>
+      /// Each staged graph's count of quads stated at its first batch. A graph staged before the count was recorded has none, and its batches are not compared.
+      Stated: Map<string, int64>
       /// Each retired graph's logical name.
       RetiredFrom: Map<string, string>
       /// Each logical graph with an import in place open, and the sequence of its opening marker.
@@ -117,6 +121,7 @@ let internal emptyControl: ControlState =
       StagedFor = Map.empty
       Counts = Map.empty
       Digests = Map.empty
+      Stated = Map.empty
       RetiredFrom = Map.empty
       InPlace = Map.empty }
 
@@ -151,6 +156,8 @@ let internal stagedForQuad (staged: LogIri) (logical: LogIri) : LogQuad = contro
 let internal countQuad (staged: LogIri) (count: int64) : LogQuad = control staged Obrys.Domain.Namespaces.StagedCount (integer count)
 
 let internal digestQuad (staged: LogIri) (digest: string) : LogQuad = control staged Obrys.Domain.Namespaces.StagedDigest (plain digest)
+
+let internal statedQuad (staged: LogIri) (count: int64) : LogQuad = control staged Obrys.Domain.Namespaces.StatedCount (integer count)
 
 let internal liveAsQuad (logical: LogIri) (physical: LogIri) : LogQuad = control logical Obrys.Domain.Namespaces.LiveAs (ObjectIri physical)
 
@@ -206,6 +213,8 @@ let internal controlOf (quads: LogQuad seq) : Result<ControlState, string> =
                         number quad |> Result.bind (fun count -> once subject state.Counts count quad |> Result.map (fun m -> { state with Counts = m }))
                     | p when p = Obrys.Domain.Namespaces.StagedDigest ->
                         literalObject quad |> Result.bind (fun digest -> once subject state.Digests digest quad |> Result.map (fun m -> { state with Digests = m }))
+                    | p when p = Obrys.Domain.Namespaces.StatedCount ->
+                        number quad |> Result.bind (fun count -> once subject state.Stated count quad |> Result.map (fun m -> { state with Stated = m }))
                     | p when p = Obrys.Domain.Namespaces.RetiredFrom ->
                         iriObject quad |> Result.bind (fun logical -> once subject state.RetiredFrom logical quad |> Result.map (fun m -> { state with RetiredFrom = m }))
                     | p when p = Obrys.Domain.Namespaces.InPlaceSince ->
@@ -273,6 +282,12 @@ let internal estimate (settings: ImportSettings) (oldCount: int64) (newCount: in
     let clamp (value: BigInteger) = if value > BigInteger Int64.MaxValue then Int64.MaxValue else int64 value
 
     if needed <= allowed then Ok() else Error(DoesNotFit(clamp needed, clamp allowed, BatchesInPlace))
+
+/// Whether a batch of this many quads may follow the quads already staged, against the count stated at the import's first batch, where one was recorded (answer 56). Refused where the staged count would exceed the stated one, so the memory estimate, which read the stated count, cannot be passed by a low count and then exceeded.
+let internal withinStated (stated: int64 option) (staged: int64) (batch: int64) : Result<unit, ImportRefusal> =
+    match stated with
+    | Some limit when staged + batch > limit -> Error(MoreThanStated(limit, staged + batch))
+    | _ -> Ok()
 
 /// A request checked on receipt: its graph an IRI the store accepts and not of the store's own namespace, its count not negative.
 let internal acceptRequest (request: ImportRequest) : Result<LogIri, ImportRefusal> =

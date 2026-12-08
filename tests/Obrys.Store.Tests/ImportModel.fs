@@ -19,10 +19,10 @@ let graphAt (index: int) : string = graphs[abs index % graphs.Length]
 type Command =
     /// A change to a graph: triples to add, a share in percent of those readers see to remove, and whether a quad of the control graph is slipped in.
     | Edit of graph: int * added: Triple list * removeShare: int * intoControl: bool
-    /// The first batch of a stage then publish, with the count stated as the batch's length plus the extra, and the memory available none where tight.
+    /// The first batch of a stage then publish, with the count stated as the batch's length plus the extra, not under 0, and the memory available none where tight.
     | StageBegin of graph: int * batch: Triple list * extra: int * tight: bool
-    /// The first batch of an adoption.
-    | AdoptBegin of graph: int * batch: Triple list
+    /// The first batch of an adoption, with the count stated as the batch's length plus the extra, not under 0.
+    | AdoptBegin of graph: int * batch: Triple list * extra: int
     /// A further batch of a staged import or an adoption, the import picked by slot. An adoption's batch is sent by `adopt`, a staged import's by `stage`.
     | StagedNext of slot: int * batch: Triple list
     | Publish of slot: int
@@ -50,6 +50,8 @@ type ModelImport =
       Graph: string
       /// What a stage or adoption has staged.
       Staged: Set<Triple>
+      /// The count a stage or adoption stated, which its staged triples may not exceed.
+      Stated: int64
       /// The batches of an import in place, each its added and removed triples, the first first.
       Batches: (Set<Triple> * Set<Triple>) list
       Open: bool }
@@ -95,8 +97,11 @@ let settings: ImportSettings = ImportSettings.Default
 /// The memory the runner reports as available, plenty unless tight.
 let available (tight: bool) : int64 = if tight then 0L else 1L <<< 40
 
-/// The model's own reading of the estimate, the old and new held together against 60 percent of what is available, at 1,288 bytes a quad.
-let fits (old: int64) (count: int64) (tight: bool) : bool = old = 0L || (old + count) * 1288L <= available tight * 60L / 100L
+/// The model's own reading of the estimate, the old and new held together against 60 percent of what is available, at 3,072 bytes a quad.
+let fits (old: int64) (count: int64) (tight: bool) : bool = old = 0L || (old + count) * 3072L <= available tight * 60L / 100L
+
+/// The count a first batch states, its length plus the extra, not under 0.
+let stated (batch: Triple list) (extra: int) : int64 = int64 (max 0 (batch.Length + extra))
 
 /// The triples readers see removed by a share, by index, as `LogDatasetModel.resolve` picks them.
 let removedBy (share: int) (present: Set<Triple>) : Set<Triple> =
@@ -128,17 +133,21 @@ let step (model: Model) (command: Command) : Model * Outcome =
         let graph = graphAt index
         let batch = List.distinct batch
         let old = int64 (visibleIn model graph).Count
+        let stated = stated batch extra
 
-        if openOn model graph then model, ImportRefusedO "ImportOpen"
-        elif not (fits old (int64 (batch.Length + extra)) tight) then model, ImportRefusedO "DoesNotFit"
-        else update model { Id = model.Imports.Count; Kind = Staging; Graph = graph; Staged = Set.ofList batch; Batches = []; Open = true } |> wrote 1
-    | AdoptBegin(index, batch) ->
+        if int64 batch.Length > stated then model, ImportRefusedO "MoreThanStated"
+        elif openOn model graph then model, ImportRefusedO "ImportOpen"
+        elif not (fits old stated tight) then model, ImportRefusedO "DoesNotFit"
+        else update model { Id = model.Imports.Count; Kind = Staging; Graph = graph; Staged = Set.ofList batch; Stated = stated; Batches = []; Open = true } |> wrote 1
+    | AdoptBegin(index, batch, extra) ->
         let graph = graphAt index
         let batch = List.distinct batch
+        let stated = stated batch extra
 
-        if openOn model graph then model, ImportRefusedO "ImportOpen"
+        if int64 batch.Length > stated then model, ImportRefusedO "MoreThanStated"
+        elif openOn model graph then model, ImportRefusedO "ImportOpen"
         elif not (Set.isEmpty (visibleIn model graph)) then model, ImportRefusedO "GraphShowsQuads"
-        else update model { Id = model.Imports.Count; Kind = Adopting; Graph = graph; Staged = Set.ofList batch; Batches = []; Open = true } |> wrote 1
+        else update model { Id = model.Imports.Count; Kind = Adopting; Graph = graph; Staged = Set.ofList batch; Stated = stated; Batches = []; Open = true } |> wrote 1
     | StagedNext(slot, batch) ->
         match pick [ Staging; Adopting ] slot model with
         | None -> model, Done
@@ -148,7 +157,9 @@ let step (model: Model) (command: Command) : Model * Outcome =
         | Some import ->
             let batch = List.distinct batch
 
-            if List.exists import.Staged.Contains batch then model, PatchRefusedO
+            // The count is compared before the batch is applied, so a batch over it is refused even where it repeats a staged triple.
+            if int64 (import.Staged.Count + batch.Length) > import.Stated then model, ImportRefusedO "MoreThanStated"
+            elif List.exists import.Staged.Contains batch then model, PatchRefusedO
             else update model { import with Staged = Set.union import.Staged (Set.ofList batch) } |> wrote 1
     | Publish slot ->
         match pick [ Staging; Adopting ] slot model with
@@ -170,7 +181,7 @@ let step (model: Model) (command: Command) : Model * Outcome =
 
         if otherUnit then model, ImportRefusedO "UnitDiffers"
         elif openOn model graph then model, ImportRefusedO "ImportOpen"
-        else update model { Id = model.Imports.Count; Kind = InPlaceKind; Graph = graph; Staged = Set.empty; Batches = []; Open = true } |> wrote 1
+        else update model { Id = model.Imports.Count; Kind = InPlaceKind; Graph = graph; Staged = Set.empty; Stated = 0L; Batches = []; Open = true } |> wrote 1
     | BatchInPlace(slot, added, share) ->
         match pick [ InPlaceKind ] slot model with
         | None -> model, Done
@@ -215,6 +226,7 @@ let refusalName (refusal: ImportRefusal) : string =
     | UnitDiffers _ -> "UnitDiffers"
     | DoesNotFit _ -> "DoesNotFit"
     | CountNotStated -> "CountNotStated"
+    | MoreThanStated _ -> "MoreThanStated"
     | GraphShowsQuads _ -> "GraphShowsQuads"
     | ImportOpen _ -> "ImportOpen"
     | NotOpen _ -> "NotOpen"
@@ -257,11 +269,11 @@ let scenarioGen: Gen<Scenario> =
                   gen {
                       let! g = graph
                       let! batch = triples
-                      let! extra = Gen.choose (0, 5)
+                      let! extra = Gen.choose (-2, 6)
                       let! tight = Gen.frequency [ 5, Gen.constant false; 1, Gen.constant true ]
                       return StageBegin(g, batch, extra, tight)
                   }
-                  2, Gen.map2 (fun g batch -> AdoptBegin(g, batch)) graph triples
+                  2, Gen.map3 (fun g batch extra -> AdoptBegin(g, batch, extra)) graph triples (Gen.choose (-2, 6))
                   4, Gen.map2 (fun s batch -> StagedNext(s, batch)) slot triples
                   3, Gen.map Publish slot
                   2, Gen.map2 (fun g limit -> Retire(g, limit)) graph (Gen.elements [ 1; 3; 50; 10_000 ])
@@ -291,7 +303,11 @@ let private shrinkCommand (command: Command) : Command seq =
             for smaller in smallerTriples batch -> StageBegin(g, smaller, extra, tight)
             if extra <> 0 then yield StageBegin(g, batch, 0, tight)
         }
-    | AdoptBegin(g, batch) -> smallerTriples batch |> Seq.map (fun smaller -> AdoptBegin(g, smaller))
+    | AdoptBegin(g, batch, extra) ->
+        seq {
+            for smaller in smallerTriples batch -> AdoptBegin(g, smaller, extra)
+            if extra <> 0 then yield AdoptBegin(g, batch, 0)
+        }
     | StagedNext(s, batch) -> smallerTriples batch |> Seq.map (fun smaller -> StagedNext(s, smaller))
     | BatchInPlace(s, added, share) ->
         seq {

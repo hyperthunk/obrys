@@ -1228,6 +1228,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
         | Ok _, BatchesInPlace, _ -> refuse (UnitDiffers BatchesInPlace)
         | Ok _, StageThenPublish, None -> refuse CountNotStated
         | Ok _, StageThenPublish, Some _ when available < 0L -> refuse (RequestRefused(sprintf "the memory available, %d bytes, is negative" available))
+        | Ok _, StageThenPublish, Some count when int64 (List.length triples) > count -> refuse (MoreThanStated(count, int64 (List.length triples)))
         | Ok logical, StageThenPublish, Some count ->
             commit dataset kind metadata (fun backing ->
                 let control = backing.Control
@@ -1251,6 +1252,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                             |> Result.bind (fun quads ->
                                 let recorded =
                                     [ Imports.stagedForQuad staged logical
+                                      Imports.statedQuad staged count
                                       Imports.countQuad staged (int64 quads.Length)
                                       Imports.digestQuad staged (Imports.addToDigest Imports.emptyDigest quads) ]
 
@@ -1268,6 +1270,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                 match Map.tryFind staged.Text control.StagedFor, Map.tryFind staged.Text control.Counts, Map.tryFind staged.Text control.Digests with
                 | Some named, Some count, Some digest when named = logical.Text ->
                     batchIn Patch.Added staged.Text triples
+                    |> Result.bind (fun quads -> Imports.withinStated (Map.tryFind staged.Text control.Stated) count (int64 quads.Length) |> Result.mapError ImportRefused |> Result.map (fun () -> quads))
                     |> Result.bind (fun quads ->
                         let added = quads @ [ Imports.countQuad staged (count + int64 quads.Length); Imports.digestQuad staged (Imports.addToDigest digest quads) ]
 
@@ -1277,7 +1280,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                 | _ -> refuse (NotOpen logical.Text))
             |> Result.map (fun (position, import) -> import, position)
 
-/// The named operation `stage`. A batch of quads into a graph no reader reads, for stage then publish (answer 31). The first batch begins the import: its unit must be stage then publish, it must state its quad count (answer 56), no other import may be open on its graph, and where it replaces a graph readers see, the old graph and the new must fit the memory estimate, or it is refused and names batches in place as the unit that fits. The graph is staged in the dataset's store under a name derived from the logical name and the sequence of the first batch, and each batch applies under the write lock. Readers see nothing of it until `publish`.
+/// The named operation `stage`. A batch of quads into a graph no reader reads, for stage then publish (answer 31). The first batch begins the import: its unit must be stage then publish, it must state its quad count (answer 56), which the store records and no batch may take the staged quads over, no other import may be open on its graph, and where it replaces a graph readers see, the old graph and the new must fit the memory estimate, or it is refused and names batches in place as the unit that fits. The graph is staged in the dataset's store under a name derived from the logical name and the sequence of the first batch, and each batch applies under the write lock. Readers see nothing of it until `publish`.
 let stage (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
     staging false Obrys.Domain.Namespaces.StageCause dataset metadata batch triples
 
@@ -1323,7 +1326,8 @@ let internal publishOfKind (kind: string) (dataset: Dataset) (metadata: CommitMe
                         | Some held ->
                             let retiring = if held > 0L then [ Imports.retiredQuad (Imports.coined replaced) logical ] else []
                             let unmapped = old |> Option.map (fun was -> Imports.liveAsQuad logical (Imports.coined was)) |> Option.toList
-                            let removed = [ Imports.stagedForQuad staged logical; Imports.countQuad staged count; Imports.digestQuad staged digest ] @ unmapped
+                            let stated = Map.tryFind staged.Text control.Stated |> Option.map (Imports.statedQuad staged) |> Option.toList
+                            let removed = [ Imports.stagedForQuad staged logical; Imports.countQuad staged count; Imports.digestQuad staged digest ] @ stated @ unmapped
 
                             patchOf (Imports.liveAsQuad logical staged :: retiring) removed
                             |> Result.map (fun patch -> patch, { inStore with Adopting = (if isApart then Some staged.Text else None) }, ())

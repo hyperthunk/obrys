@@ -28,12 +28,12 @@ let private framed (length: int64) : int64 = int64 (string length).Length + 1L +
 /// The framed bytes of one quad's line.
 let private framedLine (quad: LogQuad) : int64 = framed (int64 (Encoding.UTF8.GetByteCount(line quad)))
 
-/// The framed bytes of the control quads an adoption's batch of a graph carries beside its content, at their longest: added, the staged graph's logical name, its count and its digest, and removed, the count and digest a later batch replaces. The staged graph is named from the largest sequence and the count is the largest value, so no batch's control quads are longer.
+/// The framed bytes of the control quads an adoption's batch of a graph carries beside its content, at their longest: added, the staged graph's logical name, its stated count, its count and its digest, and removed, the count and digest a later batch replaces. The staged graph is named from the largest sequence and the count is the largest value, so no batch's control quads are longer.
 let private overhead (graph: LogIri) : int64 * int64 =
     let staged = stagedName graph Int64.MaxValue
     let count = countQuad staged Int64.MaxValue
     let digest = digestQuad staged (String('f', 64))
-    framedLine (stagedForQuad staged graph) + framedLine count + framedLine digest, framedLine count + framedLine digest
+    framedLine (stagedForQuad staged graph) + framedLine (statedQuad staged Int64.MaxValue) + framedLine count + framedLine digest, framedLine count + framedLine digest
 
 /// The text of a patch whose added lines' framed lengths sum to the first figure and whose removed lines' to the second.
 let private textOf (added: int64) (removed: int64) : int64 = framed added + framed removed

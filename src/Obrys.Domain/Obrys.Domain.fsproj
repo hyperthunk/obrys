@@ -77,6 +77,9 @@
       <_ObrysNamespacesLine Include="/// The order-independent digest of a staged graph's quads, kept by its batches (answer 59)." />
       <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
       <_ObrysNamespacesLine Include="let StagedDigest = Store + &quot;stagedDigest&quot;" />
+      <_ObrysNamespacesLine Include="/// The count of quads an import by stage then publish stated at its first batch, which its batches may not exceed (answer 56)." />
+      <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
+      <_ObrysNamespacesLine Include="let StatedCount = Store + &quot;statedCount&quot;" />
       <_ObrysNamespacesLine Include="/// The graph a logical name is read from, written by a publish." />
       <_ObrysNamespacesLine Include="[&lt;Literal&gt;]" />
       <_ObrysNamespacesLine Include="let LiveAs = Store + &quot;liveAs&quot;" />
