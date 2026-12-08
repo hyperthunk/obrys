@@ -42,6 +42,7 @@
     <Compile Include="LogDatasetTests.fs" />
     <Compile Include="ImportModel.fs" />
     <Compile Include="ImportTests.fs" />
+    <Compile Include="SharingTests.fs" />
     <Compile Include="RestoreDatasetTests.fs" />
     <CompileAfter Include="Program.fs" />
   </ItemGroup>
