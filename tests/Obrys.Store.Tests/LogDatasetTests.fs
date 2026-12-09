@@ -417,6 +417,20 @@ let private validRows (count: int) : Row list =
     |> fst
     |> List.rev
 
+/// Rows of valid entries, each adding one quad, with stamps that rise, their metadata written by the functions given in order, format 1 or format 2.
+let private formatRows (writers: (int64 -> Stamp option -> string * Stamp) list) : Row list =
+    writers
+    |> List.indexed
+    |> List.fold
+        (fun (rows, stamp) (i, writer) ->
+            let n = i + 1
+            let text, next = writer (int64 n) stamp
+            let row = { Position = positionAt 1L (int64 n); Entry = entryOf Caps.Default text (addOnly [ logQuad (sprintf "r%d" n) "1" ]) }
+            row :: rows, Some next)
+        ([], None)
+    |> fst
+    |> List.rev
+
 let private replayOf (rows: Result<Row, LogFailure> list) (head: Position option) : Result<unit, OpenFailure> =
     let log = new RowsLog(rows, head, Epoch.first)
     let opened = openDataset log Development |> Result.map dispose
@@ -473,6 +487,48 @@ let damageTests =
               replayOf [ Ok(at 1); Error(TooLarge(Field.Patch, 99L, 1L)) ] head |> damagedAt 2L "cap"
               // A head the cursor did not reach.
               replayOf (ofRows [ at 1; at 2 ]) head |> damagedAt 4L "head"
+
+          testCase "replay accepts a pack digest and a profile that are well formed and not the ones in force, in either format (answer 65)"
+          <| fun () ->
+              let rows = validRows 3
+              let head = Some(positionAt 1L 3L)
+              let pinned = "sha256:" + String('7', 64)
+              let declared = "https://example.org/profiles/declared"
+              let moved (text: string) = text.Replace(packInForce, pinned).Replace(profileInForce, declared)
+              let changed = rows |> List.mapi (fun i row -> if i = 1 then { row with Entry = { row.Entry with Metadata = LogText.create "m" (moved row.Entry.Metadata.Text) |> ok "text" } } else row)
+              Expect.stringContains changed[1].Entry.Metadata.Text pinned "The values were not moved."
+              Expect.equal (replayOf (changed |> List.map Ok) head) (Ok()) "A well-formed pack digest and profile not in force were refused at replay."
+              let older = formatRows [ format1Text; format1Text; metadataText ]
+              let olderMoved = older |> List.mapi (fun i row -> if i = 0 then { row with Entry = { row.Entry with Metadata = LogText.create "m" (moved row.Entry.Metadata.Text) |> ok "text" } } else row)
+              Expect.equal (replayOf (olderMoved |> List.map Ok) head) (Ok()) "A format 1 entry with values not in force was refused at replay."
+
+          testCase "replay reads format 1 entries followed by format 2 entries, and refuses format 1 after format 2, at its position"
+          <| fun () ->
+              let head = Some(positionAt 1L 3L)
+              Expect.equal (replayOf (formatRows [ format1Text; format1Text; metadataText ] |> List.map Ok) head) (Ok()) "Format 1 then format 2 was refused."
+              Expect.equal (replayOf (formatRows [ format1Text; format1Text; format1Text ] |> List.map Ok) head) (Ok()) "A log of format 1 alone was refused."
+              replayOf (formatRows [ format1Text; metadataText; format1Text ] |> List.map Ok) head |> damagedAt 3L "format 1 and follows an entry of format 2"
+
+          testCase "replay refuses a malformed pack digest or profile, an unknown format or authority, a malformed source and an authority its patch does not give, each at its position"
+          <| fun () ->
+              let rows = validRows 3
+              let head = Some(positionAt 1L 3L)
+
+              let withText (change: string -> string) =
+                  rows |> List.mapi (fun i row -> if i = 1 then { row with Entry = { row.Entry with Metadata = LogText.create "m" (change row.Entry.Metadata.Text) |> ok "text" } } else row) |> List.map Ok
+
+              let replace (one: string) (two: string) (text: string) =
+                  Expect.stringContains text one "The text to replace is missing."
+                  text.Replace(one, two)
+
+              replayOf (withText (replace packInForce ("sha256:" + String('G', 64)))) head |> damagedAt 2L "pack digest"
+              replayOf (withText (replace packInForce (String('7', 64)))) head |> damagedAt 2L "pack digest"
+              replayOf (withText (replace profileInForce "urn:example:profile")) head |> damagedAt 2L "profile"
+              replayOf (withText (replace profileInForce packInForce)) head |> damagedAt 2L "profile"
+              replayOf (withText (replace "\"format\":2" "\"format\":3")) head |> damagedAt 2L "format 3"
+              replayOf (withText (replace "\"authoritative\"" "\"derived-cache\"")) head |> damagedAt 2L "authority derived-cache"
+              replayOf (withText (replace "\"authoritative\"}" ("\"authoritative\",\"source\":\"" + String('a', 64) + "\"}"))) head |> damagedAt 2L "source"
+              replayOf (withText (replace "\"authoritative\"" "\"derived-operational\"")) head |> damagedAt 2L "its authority is derived-operational where its patch gives authoritative"
 
           testCase "a log the database cannot read is refused as unreadable, not as damaged"
           <| fun () ->

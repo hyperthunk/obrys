@@ -931,6 +931,15 @@ let private logQuadsOf (name: string) (graph: IGraph) : Result<Canonical.LogQuad
         |> Result.bind (fun found -> Canonical.acceptQuad { Graph = Some name; Triple = found } |> Result.mapError Patch.describeTerm))
     |> all
 
+/// The quads of a staged graph as the log's quads, for the publish's check, with the acceptance given, which the caller makes for this check alone (answer 59).
+let private stagedQuadsOf (accept: Canonical.OnceAcceptance) (name: string) (graph: IGraph) : Result<Canonical.LogQuad list, string> =
+    graph.Triples
+    |> Seq.toList
+    |> List.map (fun triple ->
+        toTriple triple
+        |> Result.bind (fun found -> Canonical.acceptQuadWith accept.Accept { Graph = Some name; Triple = found } |> Result.mapError Patch.describeTerm))
+    |> all
+
 /// The graph of a store by its name, none where the store holds none, under a lock the caller holds.
 let private graphIn (store: TripleStore) (name: string) : IGraph option =
     let node = UriNode(Uri name) :> IRefNode
@@ -970,7 +979,7 @@ type internal Rebuilt =
       RebuiltStamp: Stamp option
       RebuiltEpoch: Epoch }
 
-/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical with every field in its form, its stamp after the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed. One table of nodes serves the whole replay and is dropped with it (TD-20).
+/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical in format 1 or 2 with every field in its form and its pack digest and profile well formed and not compared with the ones in force (answer 65), its stamp after the one before, its format not below the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, the authority it records the one its patch gives, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed. One table of nodes serves the whole replay and is dropped with it (TD-20).
 let internal rebuildWith (sharing: Sharing) (log: ILog) : Result<Rebuilt, OpenFailure> =
     let store = new TripleStore()
     let engine = new InMemoryDataset(store, false)
@@ -986,7 +995,8 @@ let internal rebuildWith (sharing: Sharing) (log: ILog) : Result<Rebuilt, OpenFa
         |> Result.bind (fun cursor ->
             use cursor = cursor
 
-            let rec fold (head: Position option) (stamp: Stamp option) =
+            // The format of the entry before, since a format 1 entry never follows a format 2 entry.
+            let rec fold (head: Position option) (stamp: Stamp option) (format: int) =
                 let expected = head |> Option.map (fun p -> p.Sequence.Value + 1L) |> Option.defaultValue 1L
 
                 match cursor.Next() with
@@ -1006,17 +1016,19 @@ let internal rebuildWith (sharing: Sharing) (log: ILog) : Result<Rebuilt, OpenFa
                         | Error reason -> damaged sequence (sprintf "its metadata is refused, %s" reason)
                         | Ok recorded when stamp |> Option.exists (fun before -> recorded.Stamp <= before) ->
                             damaged sequence (sprintf "its stamp %s does not rise above the one before it" (Commit.formatStamp recorded.Stamp))
+                        | Ok recorded when Commit.formatNumber recorded.Form < format ->
+                            damaged sequence (sprintf "its metadata is of format %d and follows an entry of format %d" (Commit.formatNumber recorded.Form) format)
                         | Ok recorded ->
                             match Patch.unseal log.Caps row.Entry.Patch row.Entry.Digest with
                             | Error refusal -> damaged sequence (Patch.describeUnseal refusal)
                             | Ok patch ->
-                                match Patch.checkAgainst (holdsThrough table store) patch with
-                                | Error refusal -> damaged sequence (Patch.describe refusal)
+                                match Commit.agrees recorded patch |> Result.bind (fun () -> Patch.checkAgainst (holdsThrough table store) patch |> Result.mapError Patch.describe) with
+                                | Error reason -> damaged sequence reason
                                 | Ok() ->
                                     applyTo store engine table patch
-                                    fold (Some row.Position) (Some recorded.Stamp)
+                                    fold (Some row.Position) (Some recorded.Stamp) (Commit.formatNumber recorded.Form)
 
-            fold None None
+            fold None None 1
             |> Result.bind (fun (head, stamp) ->
                 // The cursor ends at the head it met when it was opened, and nothing else writes the log while it is held, so the two agree unless the log is damaged.
                 log.Head()
@@ -1094,7 +1106,9 @@ type internal ImportSeam =
       /// Set by an adoption's publish to whether the store holds, under the staged name, the very graph object built apart.
       mutable KeptReference: bool option
       /// The time the last entry held the write lock, measured only where a seam is registered and never compared with anything.
-      mutable LastHold: TimeSpan }
+      mutable LastHold: TimeSpan
+      /// The IRIs the last publish's check remembered while it ran, so a test can see the table lived for that check alone.
+      mutable CheckedIris: int option }
 
 /// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
 let internal importSeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ImportSeam>()
@@ -1221,8 +1235,9 @@ let private commit (dataset: Dataset) (kind: string) (metadata: CommitMetadata) 
                         | Some(Error refusal) -> Error(PatchRefused(Patch.describe refusal))
                         | Some(Ok()) ->
                             let entry =
-                                LogText.create "metadata" (Commit.write (Commit.record kind metadata stamp))
-                                |> Result.mapError LogRefused
+                                Commit.seal (Commit.record kind metadata stamp (Commit.authorityOf patch))
+                                |> Result.mapError MetadataRefused
+                                |> Result.bind (LogText.create "metadata" >> Result.mapError LogRefused)
                                 |> Result.bind (fun text ->
                                     Patch.seal backing.Log.Caps patch
                                     |> Result.mapError LogRefused
@@ -1319,6 +1334,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
         | Ok _, BatchesInPlace, _ -> refuse (UnitDiffers BatchesInPlace)
         | Ok _, StageThenPublish, None -> refuse CountNotStated
         | Ok _, StageThenPublish, Some _ when available < 0L -> refuse (RequestRefused(sprintf "the memory available, %d bytes, is negative" available))
+        | Ok _, StageThenPublish, Some count when int64 (List.length triples) > count -> refuse (MoreThanStated(count, int64 (List.length triples)))
         | Ok logical, StageThenPublish, Some count ->
             commit dataset kind metadata (fun backing ->
                 let control = backing.Control
@@ -1342,6 +1358,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                             |> Result.bind (fun quads ->
                                 let recorded =
                                     [ Imports.stagedForQuad staged logical
+                                      Imports.statedQuad staged count
                                       Imports.countQuad staged (int64 quads.Length)
                                       Imports.digestQuad staged (Imports.addToDigest Imports.emptyDigest quads) ]
 
@@ -1360,6 +1377,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                 match Map.tryFind staged.Text control.StagedFor, Map.tryFind staged.Text control.Counts, Map.tryFind staged.Text control.Digests with
                 | Some named, Some count, Some digest when named = logical.Text ->
                     batchIn Patch.Added staged.Text triples
+                    |> Result.bind (fun quads -> Imports.withinStated (Map.tryFind staged.Text control.Stated) count (int64 quads.Length) |> Result.mapError ImportRefused |> Result.map (fun () -> quads))
                     |> Result.bind (fun quads ->
                         let added = quads @ [ Imports.countQuad staged (count + int64 quads.Length); Imports.digestQuad staged (Imports.addToDigest digest quads) ]
 
@@ -1369,7 +1387,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                 | _ -> refuse (NotOpen logical.Text))
             |> Result.map (fun (position, import) -> import, position)
 
-/// The named operation `stage`. A batch of quads into a graph no reader reads, for stage then publish (answer 31). The first batch begins the import: its unit must be stage then publish, it must state its quad count (answer 56), no other import may be open on its graph, and where it replaces a graph readers see, the old graph and the new must fit the memory estimate, or it is refused and names batches in place as the unit that fits. The graph is staged in the dataset's store under a name derived from the logical name and the sequence of the first batch, and each batch applies under the write lock. Readers see nothing of it until `publish`.
+/// The named operation `stage`. A batch of quads into a graph no reader reads, for stage then publish (answer 31). The first batch begins the import: its unit must be stage then publish, it must state its quad count (answer 56), which the store records and no batch may take the staged quads over, no other import may be open on its graph, and where it replaces a graph readers see, the old graph and the new must fit the memory estimate, or it is refused and names batches in place as the unit that fits. The graph is staged in the dataset's store under a name derived from the logical name and the sequence of the first batch, and each batch applies under the write lock. Readers see nothing of it until `publish`.
 let stage (dataset: Dataset) (metadata: CommitMetadata) (batch: ImportBatch) (triples: Triple list) : Result<Import * Position, DatasetFailure> =
     staging false Obrys.Domain.Namespaces.StageCause dataset metadata batch triples
 
@@ -1393,10 +1411,15 @@ let internal publishOfKind (kind: string) (dataset: Dataset) (metadata: CommitMe
             | Some named, Some count, Some digest when named = logical.Text ->
                 let isApart, built = backing.Apart.TryGetValue staged.Text
 
+                // Each distinct IRI is accepted once for this check alone, and the table is dropped with it.
+                let accept = Canonical.OnceAcceptance Canonical.onceLimit
+
                 // A graph built apart is read with the writer mutex alone, since no reader reads it. A staged graph in the store is read under the read lock.
                 let found =
-                    if isApart then Some(logQuadsOf staged.Text built)
-                    else read dataset (fun () -> graphIn dataset.Store staged.Text |> Option.map (logQuadsOf staged.Text) |> Option.defaultValue (Ok []))
+                    if isApart then Some(stagedQuadsOf accept staged.Text built)
+                    else read dataset (fun () -> graphIn dataset.Store staged.Text |> Option.map (stagedQuadsOf accept staged.Text) |> Option.defaultValue (Ok []))
+
+                seamOf dataset |> Option.iter (fun seam -> seam.CheckedIris <- Some accept.Held)
 
                 match found with
                 | None -> Error Closed
@@ -1415,7 +1438,8 @@ let internal publishOfKind (kind: string) (dataset: Dataset) (metadata: CommitMe
                         | Some held ->
                             let retiring = if held > 0L then [ Imports.retiredQuad (Imports.coined replaced) logical ] else []
                             let unmapped = old |> Option.map (fun was -> Imports.liveAsQuad logical (Imports.coined was)) |> Option.toList
-                            let removed = [ Imports.stagedForQuad staged logical; Imports.countQuad staged count; Imports.digestQuad staged digest ] @ unmapped
+                            let stated = Map.tryFind staged.Text control.Stated |> Option.map (Imports.statedQuad staged) |> Option.toList
+                            let removed = [ Imports.stagedForQuad staged logical; Imports.countQuad staged count; Imports.digestQuad staged digest ] @ stated @ unmapped
 
                             patchOf (Imports.liveAsQuad logical staged :: retiring) removed
                             |> Result.map (fun patch -> patch, { inStore with Adopting = (if isApart then Some staged.Text else None); Nodes = EndsImport staged.Text }, ())

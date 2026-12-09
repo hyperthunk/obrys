@@ -31,8 +31,8 @@ type ImportSettings private (defaultUnit: ImportUnit, bytesPerQuad: int64, memor
         elif memoryPercent < 1 || memoryPercent > 100 then Error(sprintf "the share of memory is 1 to 100 percent, and %d is not" memoryPercent)
         else Ok(ImportSettings(defaultUnit, bytesPerQuad, memoryPercent))
 
-    /// Stage then publish by default (answer 31), 1,288 bytes a quad, which is 6.0 GiB over five million triples in the five-million-triples spike (OB-KDR-008, decision 5), and 60 percent of the memory available, the lock-cost spike's share. Each value is a proposal for the maintainer.
-    static member Default: ImportSettings = ImportSettings(StageThenPublish, 1288L, 60)
+    /// Stage then publish by default (answer 31), 3,072 bytes a quad, and 60 percent of the memory available, the lock-cost spike's share. After a replay the store held 2,454 bytes a quad on data like five-million-triples' and 2,766 on data of distinct terms (OB-3c6), and an adoption of 100,000 to a million quads held 2,416 to 2,456 on the first and 2,799 to 2,823 on the second. 3,072 is 9 percent over the highest, for data whose literals run somewhat longer than the spikes'. Data with much longer literals holds more, about two bytes a character, and its deployment configures its own figure. Each value is a proposal for the maintainer.
+    static member Default: ImportSettings = ImportSettings(StageThenPublish, 3072L, 60)
 
     override _.ToString() = sprintf "ImportSettings(%A, %d bytes a quad, %d%%)" defaultUnit bytesPerQuad memoryPercent
 
@@ -47,6 +47,8 @@ type ImportRefusal =
     | DoesNotFit of needed: int64 * allowed: int64 * fits: ImportUnit
     /// An import by stage then publish that does not state its quad count (answer 56).
     | CountNotStated
+    /// A batch that would take the quads staged over the count the import stated at its first batch, which the memory estimate read. The import stays open with what it staged before.
+    | MoreThanStated of stated: int64 * staged: int64
     /// An adoption into a graph that readers see quads of, since adoption makes a whole new graph live.
     | GraphShowsQuads of graph: string
     /// Another import is open on the graph.
@@ -106,6 +108,8 @@ type internal ControlState =
       Counts: Map<string, int64>
       /// Each staged graph's digest of quads, as its batches recorded it.
       Digests: Map<string, string>
+      /// Each staged graph's count of quads stated at its first batch. A graph staged before the count was recorded has none, and its batches are not compared.
+      Stated: Map<string, int64>
       /// Each retired graph's logical name.
       RetiredFrom: Map<string, string>
       /// Each logical graph with an import in place open, and the sequence of its opening marker.
@@ -117,6 +121,7 @@ let internal emptyControl: ControlState =
       StagedFor = Map.empty
       Counts = Map.empty
       Digests = Map.empty
+      Stated = Map.empty
       RetiredFrom = Map.empty
       InPlace = Map.empty }
 
@@ -151,6 +156,8 @@ let internal stagedForQuad (staged: LogIri) (logical: LogIri) : LogQuad = contro
 let internal countQuad (staged: LogIri) (count: int64) : LogQuad = control staged Obrys.Domain.Namespaces.StagedCount (integer count)
 
 let internal digestQuad (staged: LogIri) (digest: string) : LogQuad = control staged Obrys.Domain.Namespaces.StagedDigest (plain digest)
+
+let internal statedQuad (staged: LogIri) (count: int64) : LogQuad = control staged Obrys.Domain.Namespaces.StatedCount (integer count)
 
 let internal liveAsQuad (logical: LogIri) (physical: LogIri) : LogQuad = control logical Obrys.Domain.Namespaces.LiveAs (ObjectIri physical)
 
@@ -206,6 +213,8 @@ let internal controlOf (quads: LogQuad seq) : Result<ControlState, string> =
                         number quad |> Result.bind (fun count -> once subject state.Counts count quad |> Result.map (fun m -> { state with Counts = m }))
                     | p when p = Obrys.Domain.Namespaces.StagedDigest ->
                         literalObject quad |> Result.bind (fun digest -> once subject state.Digests digest quad |> Result.map (fun m -> { state with Digests = m }))
+                    | p when p = Obrys.Domain.Namespaces.StatedCount ->
+                        number quad |> Result.bind (fun count -> once subject state.Stated count quad |> Result.map (fun m -> { state with Stated = m }))
                     | p when p = Obrys.Domain.Namespaces.RetiredFrom ->
                         iriObject quad |> Result.bind (fun logical -> once subject state.RetiredFrom logical quad |> Result.map (fun m -> { state with RetiredFrom = m }))
                     | p when p = Obrys.Domain.Namespaces.InPlaceSince ->
@@ -249,19 +258,52 @@ let internal stagedName (logical: LogIri) (sequence: int64) : LogIri =
 /// The digest of no quads.
 let internal emptyDigest: string = String('0', 64)
 
-let private modulus: BigInteger = BigInteger.Pow(BigInteger 2, 256)
+/// A sum modulo 2^256 as four 64-bit words, `High` the most significant. The digest's text is these words in big-endian order, so it is the 64 hex digits the sum as one number gave before (answer 59).
+[<Struct>]
+type private Sum256 = { High: uint64; Upper: uint64; Lower: uint64; Low: uint64 }
 
-let private ofHex (hex: string) : BigInteger = BigInteger.Parse("0" + hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)
+/// The sum a digest's text holds. It takes the forms the sum as one number read, up to 64 hex digits in either case, read as a big-endian number, and the empty text as zero. Any other text is a fault, since the store writes only 64 lower-case digits and the control graph is written by entries' patches alone.
+let private sumOfHex (digest: string) : Sum256 =
+    if digest.Length > 64 then
+        raise (FormatException(sprintf "a digest has at most 64 hex digits, and this one has %d" digest.Length))
 
-let private toHex (value: BigInteger) : string =
-    let text = value.ToString("x", CultureInfo.InvariantCulture).TrimStart('0')
-    text.PadLeft(64, '0')
+    let bytes = Convert.FromHexString(digest.PadLeft(64, '0'))
+    let word (index: int) = Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(ReadOnlySpan<byte>(bytes, index * 8, 8))
 
-/// The order-independent digest of a digest and more quads: the sum, modulo 2^256, of the SHA-256 of each quad's canonical line, in 64 lower-case hex digits (answer 59). A sum and not an exclusive or, so a quad counted twice is not cancelled.
+    { High = word 0; Upper = word 1; Lower = word 2; Low = word 3 }
+
+/// A sum's text, 64 lower-case hex digits.
+let private hexOfSum (sum: Sum256) : string =
+    let bytes = Array.zeroCreate<byte> 32
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 0, 8), sum.High)
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 8, 8), sum.Upper)
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 16, 8), sum.Lower)
+    Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(Span<byte>(bytes, 24, 8), sum.Low)
+    Convert.ToHexStringLower bytes
+
+/// A sum with a 32-byte big-endian value added, modulo 2^256. Each word adds with the carry of the word below it, and the carry out of the highest word is dropped, which is the modulus.
+let private addHash (sum: Sum256) (hash: byte array) : Sum256 =
+    let word (index: int) = Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(ReadOnlySpan<byte>(hash, index * 8, 8))
+
+    // A word's sum with the carry in, and the carry out. At most one of the two additions wraps, since x + y wraps only to at most 2^64 - 2.
+    let inline add (x: uint64) (y: uint64) (carry: uint64) =
+        let partial = x + y
+        let total = partial + carry
+        struct (total, (if partial < x || total < partial then 1UL else 0UL))
+
+    let struct (low, c0) = add sum.Low (word 3) 0UL
+    let struct (lower, c1) = add sum.Lower (word 2) c0
+    let struct (upper, c2) = add sum.Upper (word 1) c1
+    let struct (high, _) = add sum.High (word 0) c2
+    { High = high; Upper = upper; Lower = lower; Low = low }
+
+/// The sum of a digest's text and 32-byte values, as a digest's text. `addToDigest` adds the hashes of quads through it, and the tests hold it to the sum as one number, which it replaced.
+let internal addHashes (digest: string) (hashes: byte array seq) : string =
+    hashes |> Seq.fold addHash (sumOfHex digest) |> hexOfSum
+
+/// The order-independent digest of a digest and more quads: the sum, modulo 2^256, of the SHA-256 of each quad's canonical line, in 64 lower-case hex digits (answer 59). A sum and not an exclusive or, so a quad counted twice is not cancelled. The sum is made in four 64-bit words.
 let internal addToDigest (digest: string) (quads: LogQuad seq) : string =
-    quads
-    |> Seq.fold (fun (sum: BigInteger) quad -> (sum + BigInteger(ReadOnlySpan<byte>(SHA256.HashData(Encoding.UTF8.GetBytes(line quad))), true, true)) % modulus) (ofHex digest)
-    |> toHex
+    quads |> Seq.map (fun quad -> SHA256.HashData(Encoding.UTF8.GetBytes(line quad))) |> addHashes digest
 
 /// The unit an import takes, its own or the configured default.
 let internal unitOf (settings: ImportSettings) (request: ImportRequest) : ImportUnit = request.Unit |> Option.defaultValue settings.DefaultUnit
@@ -273,6 +315,12 @@ let internal estimate (settings: ImportSettings) (oldCount: int64) (newCount: in
     let clamp (value: BigInteger) = if value > BigInteger Int64.MaxValue then Int64.MaxValue else int64 value
 
     if needed <= allowed then Ok() else Error(DoesNotFit(clamp needed, clamp allowed, BatchesInPlace))
+
+/// Whether a batch of this many quads may follow the quads already staged, against the count stated at the import's first batch, where one was recorded (answer 56). Refused where the staged count would exceed the stated one, so the memory estimate, which read the stated count, cannot be passed by a low count and then exceeded.
+let internal withinStated (stated: int64 option) (staged: int64) (batch: int64) : Result<unit, ImportRefusal> =
+    match stated with
+    | Some limit when staged + batch > limit -> Error(MoreThanStated(limit, staged + batch))
+    | _ -> Ok()
 
 /// A request checked on receipt: its graph an IRI the store accepts and not of the store's own namespace, its count not negative.
 let internal acceptRequest (request: ImportRequest) : Result<LogIri, ImportRefusal> =

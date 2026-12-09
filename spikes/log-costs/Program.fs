@@ -198,7 +198,7 @@ let fill (path: string) (count: int) (quadAt: int -> Quad) (perEntry: int) : int
             let patch = Patch.ofQuads quads [] |> ok "a patch"
             let metadata = metadataAt (int64 e)
             let stamped = Commit.nextStamp metadata.Time stamp |> ok "a stamp"
-            let text = LogText.create "metadata" (Commit.write (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamped)) |> ok "the metadata"
+            let text = LogText.create "metadata" (Commit.seal (Commit.record Obrys.Domain.Namespaces.ChangeCause metadata stamped Commit.Authoritative) |> ok "the door") |> ok "the metadata"
             let compressed, digest = Patch.seal log.Caps patch |> ok "the seal"
             let position = log.Append({ Epoch = epoch; Head = head |> Option.map (fun p -> p.Sequence) }, { Metadata = text; Patch = compressed; Digest = digest }) |> ok "an append"
             next (e + 1) (Some position) (Some stamped)
@@ -905,7 +905,7 @@ let publishRun (folder: string) (count: int) (batch: int) : unit =
     let path = Path.Combine(folder, sprintf "publish-%d.db" count)
     let entries = fill path 10_000 (quadOf Shared) 500
     let dataset = openAt path
-    let seam = { DropNext = false; KeptReference = None; LastHold = TimeSpan.Zero }
+    let seam = { DropNext = false; KeptReference = None; LastHold = TimeSpan.Zero; CheckedIris = None }
     importSeams.Add(dataset, seam)
     let graph = ns + "graph/adopted"
     let tripleAt (n: int) = { (quadOf Shared n).Triple with Subject = Iri(sprintf "%sadopted/%d" ns (n / 10)) }
@@ -1011,7 +1011,9 @@ let modes: (string * (string * string) list) list =
       "workstation non-concurrent", [ "DOTNET_gcServer", "0"; "DOTNET_gcConcurrent", "0" ]
       "server concurrent", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "1" ]
       "server concurrent no-adaptation", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "1"; "DOTNET_GCDynamicAdaptationMode", "0" ]
-      "server non-concurrent", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "0" ] ]
+      "server non-concurrent", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "0" ]
+      // The web host's mode as its project sets it (answer 38), each of the three stated rather than left to a default.
+      "server concurrent adaptation", [ "DOTNET_gcServer", "1"; "DOTNET_gcConcurrent", "1"; "DOTNET_GCDynamicAdaptationMode", "1" ] ]
 
 /// Runs this program again as a child with arguments, an environment and the cores given, echoes its output, and gives its RESULT lines as maps.
 let child (environment: (string * string) list) (cores: int option) (args: string list) : Map<string, string> list =

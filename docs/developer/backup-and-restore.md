@@ -32,7 +32,7 @@ A running deployment holds the log's file exclusively, so a second process is re
 | Function | Does | Refuses |
 |---|---|---|
 | `createLog` | makes a new, empty log in epoch 1 and its epoch record | a file at either path |
-| `initialise` | writes the first entries of a new log, each graph adopted in batches within the caps and then published, so readers see it whole, with the release as the cause | a log that holds an entry |
+| `initialise` | writes the first entries of a new log, each graph adopted in batches within the caps and then published, so readers see it whole, with the release as the cause and the digest of the whole content as each entry's source | a log that holds an entry |
 | `backup` | copies the log a running deployment holds to a new file, and gives the position the copy holds | a file at the destination, the log's own files |
 | `backupStopped` | the same for a stopped deployment, opening the log for the length of the copy | as `backup`, and a log another process holds |
 | `restore` | puts a backup in place of the log, in a new epoch at the sequence after the backup's head | below |

@@ -168,28 +168,80 @@ let tests =
                   (if List.isEmpty after then (if List.isEmpty before then None else Some(1L, int64 before.Length)) else Some(2L, int64 (before.Length + after.Length)))
                   "The head is in epoch 2 once an entry follows the restore, and the sequence continues.")
 
-          testPropertyWithConfig config "initialise writes the content in batches within the caps under its own cause, the same log for a permutation and a repeat, and a replay shows it"
+          testPropertyWithConfig config "a log of format 1 entries then format 2 entries replays to the model, and its backup and the log restored from it hold both formats and replay to the model at the backup"
+          <| Prop.forAll acrossArb (fun (older, newer, after) ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder Caps.Default
+              let backupPath = folder.File "backup.db"
+
+              // Format 1 entries appended to the log directly, as a build before answer 63 wrote them.
+              let written, _, millis =
+                  let log = openLog path
+
+                  let result =
+                      older
+                      |> List.fold
+                          (fun (state: Set<LogQuad>, stamp, millis) indices ->
+                              let removed, added = indices |> List.distinct |> List.map pooled |> List.partition state.Contains
+                              let text, next = format1Text millis stamp
+                              let head = log.Head() |> ok "the head" |> Option.map (fun p -> p.Sequence)
+                              log.Append({ Epoch = Epoch.first; Head = head }, entryOf log.Caps text (Patch.create added removed |> ok "a patch")) |> ok "a format 1 append" |> ignore
+                              applyModel state indices, Some next, millis + 1L)
+                          (Set.empty, None, 1L)
+
+                  log.Dispose()
+                  result
+
+              let log = openLog path
+              let dataset = openDataset log Development |> ok "the dataset"
+              Expect.equal (liveQuads dataset) written "The replay of format 1 entries is the model."
+              let atBackup, millis = run dataset written millis newer
+              Restore.backup log backupPath |> ok "the backup" |> ignore
+              run dataset atBackup millis after |> ignore
+              dispose dataset
+              restoreAt path recordPath backupPath |> ok "the restore" |> ignore
+
+              let formats (log: ILog) = recordedIn log |> List.map (fun (_, recorded) -> formatNumber recorded.Form)
+              let expected = List.replicate older.Length 1 @ List.replicate newer.Length 2
+              let restoredLog = openLog path
+              let restored = openDataset restoredLog Development |> ok "the restored log"
+              Expect.equal (formats restoredLog) expected "The restored log holds the format 1 entries then the format 2 entries."
+              Expect.equal (liveQuads restored) atBackup "The replay of the restored log is the model at the backup."
+              let final, _ = run restored atBackup (millis + 1000L) after
+              dispose restored
+              let reopened = openAt path
+              let shown = liveQuads reopened
+              dispose reopened
+              Expect.equal shown final "The replay of the restored log and the entries after it is the model."
+
+              let backupLog = openLog backupPath
+              let fromBackup = openDataset backupLog Development |> ok "the backup"
+              Expect.equal (formats backupLog) expected "The backup holds the format 1 entries then the format 2 entries."
+              Expect.equal (liveQuads fromBackup) atBackup "The replay of the backup is the model at the backup."
+              dispose fromBackup)
+
+          testPropertyWithConfig config "initialise writes the content in batches within the caps under its own cause, with the digest of the whole content as every entry's source, the same source for other batch boundaries, the same log for a permutation and a repeat, and a replay shows it"
           <| Prop.forAll (Arb.fromGen (Gen.zip (Gen.choose (1, 60)) (Gen.choose (0, Int32.MaxValue)))) (fun (count, seed) ->
               let quads = content count
               // A permutation from a source seeded by the generator.
               let random = Random seed
               let shuffled = quads |> List.map (fun quad -> random.Next(), quad) |> List.sortBy fst |> List.map snd
 
-              let logOf (given: Quad list) =
+              let logOf (caps: Caps) (given: Quad list) =
                   use folder = new TempFolder()
-                  let path, _ = created folder smallCaps
-                  let log = SqliteLog.openFile { options path with Caps = smallCaps } |> ok "open"
+                  let path, _ = created folder caps
+                  let log = SqliteLog.openFile { options path with Caps = caps } |> ok "open"
                   let dataset = openDataset log Development |> ok "the dataset"
                   let positions = initialise dataset "obrys-0.1.0" "obrys-application" baseTime given |> ok "initialise"
                   let written = rows log
                   Expect.equal (liveQuads dataset) (quads |> List.map (fun q -> acceptQuad q |> ok "a quad") |> Set.ofList) "The dataset shows the content."
                   dispose dataset
-                  let reopened = openDataset (SqliteLog.openFile { options path with Caps = smallCaps } |> ok "reopen") Development |> ok "the replay"
+                  let reopened = openDataset (SqliteLog.openFile { options path with Caps = caps } |> ok "reopen") Development |> ok "the replay"
                   Expect.equal (liveQuads reopened) (quads |> List.map (fun q -> acceptQuad q |> ok "a quad") |> Set.ofList) "A replay shows the content."
                   dispose reopened
                   positions, written
 
-              let positions, written = logOf quads
+              let positions, written = logOf smallCaps quads
               Expect.equal (positions |> List.map (fun p -> p.Sequence.Value)) [ 1L .. int64 positions.Length ] "The batches are the first entries, in order."
               Expect.equal (written |> List.map (fun row -> row.Position)) positions "The log holds one entry for each batch."
 
@@ -208,7 +260,26 @@ let tests =
               let graphs = quads |> List.choose (fun quad -> quad.Graph) |> List.distinct |> List.length
               Expect.equal publishes.Length graphs "Each graph is made live by one entry of control quads alone, its adoption's publish, so readers see it whole or not at all."
 
-              let again, rewritten = logOf shuffled
+              // The source every entry records is the digest of the whole content as one patch that adds it, reproduced here from the content alone (TD-25).
+              let source = SourceDigest.ofContent (Patch.create (quads |> List.map (fun q -> acceptQuad q |> ok "a quad")) [] |> ok "the content's patch")
+
+              let provenanceOf (row: Row) =
+                  match (Commit.read row.Entry.Metadata.Text |> ok "the metadata").Form with
+                  | Format2 provenance -> provenance
+                  | Format1 -> failtest "The door wrote format 1."
+
+              for row in written do
+                  let provenance = provenanceOf row
+                  let patch = Patch.unseal smallCaps row.Entry.Patch row.Entry.Digest |> ok "the patch"
+                  Expect.equal provenance.Source (Some source) "An entry's source is not the digest of the whole content."
+                  Expect.equal provenance.Authority (if patch.Added |> List.forall (fun quad -> quad.Graph.Text = control) then DerivedOperational else Authoritative) "A batch is authoritative and a publish derived-operational."
+
+              // Other batch boundaries, one batch for each graph under the default cap.
+              let _, whole = logOf Caps.Default shuffled
+              Expect.isLessThanOrEqual whole.Length written.Length "The default cap cut more batches than the small one."
+              Expect.all whole (fun row -> (provenanceOf row).Source = Some source) "Other batch boundaries and another order give another source."
+
+              let again, rewritten = logOf smallCaps shuffled
               Expect.equal again positions "A permutation of the content gives the same positions."
               Expect.equal (rewritten |> List.map (fun row -> row.Entry.Digest, row.Entry.Metadata.Text)) (written |> List.map (fun row -> row.Entry.Digest, row.Entry.Metadata.Text)) "A permutation and a repeat give the same entries.")
 

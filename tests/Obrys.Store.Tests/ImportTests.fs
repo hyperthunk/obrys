@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Imports on a dataset with a log (OB-KDR-008, answers 31, 33, 50, 51, 52, 56, 59 and 60, the OB-3c sketch's sections 4, 5 and 8). The store agrees with its model on generated sequences that mix every named operation with edits, plans and reopens. After every command readers see only live graphs under their logical names, the dataset and the graphs it builds apart equal a replay of its log (answer 59), and a replay's readers see what the live dataset's see. A reopen mid-stage and mid-import in place finds each import open. Each refusal is reached, and the publish's check refuses a graph built apart that lost a quad.
+/// Imports on a dataset with a log (OB-KDR-008, answers 31, 33, 50, 51, 52, 56, 59 and 60, the OB-3c sketch's sections 4, 5 and 8). The store agrees with its model on generated sequences that mix every named operation with edits, plans and reopens. After every command readers see only live graphs under their logical names, the dataset and the graphs it builds apart equal a replay of its log (answer 59), and a replay's readers see what the live dataset's see. A reopen mid-stage and mid-import in place finds each import open. Every entry is in format 2 with the values in force and the authority of its kind (answers 63 and 65). Each refusal is reached, and the publish's check refuses a graph built apart that lost a quad.
 module Obrys.Store.Tests.ImportTests
 
 open Expecto
@@ -58,6 +58,31 @@ let private agrees (expected: Outcome) (actual: Actual) (head: int64) : bool =
 
 let private triplesOf (graph: string) (triples: Triple list) : Quad list = triples |> List.map (fun triple -> { Graph = Some graph; Triple = triple })
 
+/// The authority each kind of entry holds, where its kind decides it. A batch of stage then publish or of an adoption holds content, or only its control quads where it brings no triple, so either.
+let private authorityByKind: Map<string, Authority> =
+    Map
+        [ Obrys.Domain.Namespaces.ChangeCause, Authoritative
+          Obrys.Domain.Namespaces.BatchInPlaceCause, Authoritative
+          Obrys.Domain.Namespaces.RetireCause, Authoritative
+          Obrys.Domain.Namespaces.RollBackInPlaceCause, Authoritative
+          Obrys.Domain.Namespaces.PublishCause, DerivedOperational
+          Obrys.Domain.Namespaces.OpenInPlaceCause, DerivedOperational
+          Obrys.Domain.Namespaces.CloseInPlaceCause, DerivedOperational ]
+
+/// The first entry the door wrote other than in format 2, with the pack digest and the profile in force, no source and the authority of its kind (answers 63 and 65).
+let private doorRefusal (log: ILog) : string option =
+    recordedIn log
+    |> List.tryPick (fun (sequence, recorded) ->
+        match recorded.Form with
+        | Format2 provenance when
+            recorded.PackDigest = packInForce
+            && recorded.Profile = profileInForce
+            && provenance.Source.IsNone
+            && (Map.tryFind recorded.Kind authorityByKind |> Option.forall ((=) provenance.Authority))
+            ->
+            None
+        | _ -> Some(sprintf "the entry at %d holds %A" sequence recorded))
+
 /// Every check made after a command: readers see the model's quads and nothing of a staged, retired or control graph, the head is the model's, the dataset and its graphs built apart equal a replay (answer 59), a replay's readers see what the dataset's see, and the open imports are the model's.
 let private checkAfter (live: Live) (model: Model) : string option =
     let shown = liveQuads live.Dataset
@@ -84,7 +109,7 @@ let private checkAfter (live: Live) (model: Model) : string option =
     elif held <> replayed then Some(sprintf "the dataset and its graphs built apart hold %d quads, and a replay of its log %d (answer 59)" held.Count replayed.Count)
     elif replayReadable <> shown then Some "a replay's readers see other quads than the dataset's"
     elif opened <> modelOpen then Some(sprintf "the open imports are %A where the model has %A" opened modelOpen)
-    else None
+    else doorRefusal live.Log
 
 /// Runs a scenario on a new log and on the model, comparing after every command, and gives the first disagreement.
 let private run (scenario: Scenario) : string option =
@@ -139,11 +164,11 @@ let private run (scenario: Scenario) : string option =
                             Written(change dataset metadata (triplesOf graph adding @ control) (triplesOf graph removed))
                         | StageBegin(g, batch, extra, tight) ->
                             let batch = List.distinct batch
-                            let asked = request (graphAt g) (Some(int64 (batch.Length + extra))) None
+                            let asked = request (graphAt g) (Some(stated batch extra)) None
                             stage dataset metadata (Begin(settings, asked, available tight)) batch |> keep
-                        | AdoptBegin(g, batch) ->
+                        | AdoptBegin(g, batch, extra) ->
                             let batch = List.distinct batch
-                            adopt dataset metadata (Begin(settings, request (graphAt g) (Some(int64 batch.Length)) None, available false)) batch |> keep
+                            adopt dataset metadata (Begin(settings, request (graphAt g) (Some(stated batch extra)) None, available false)) batch |> keep
                         | StagedNext(slot, batch) ->
                             match storeImport [ Staging; Adopting ] slot with
                             | None -> Nothing
@@ -273,7 +298,7 @@ let exampleTests =
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero }
+                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
                   importSeams.AddOrUpdate(dataset, seam)
                   let import, _ = adopt dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 3L) None, plenty)) (some "a" 2) |> ok "the first batch"
                   change dataset (metadataAt 1L) (triplesOf graphL (some "edit" 1)) [] |> ok "an edit between batches" |> ignore
@@ -292,6 +317,37 @@ let exampleTests =
               Expect.isTrue same "TripleStore gives back another object than the graph added."
               Expect.isTrue seen "A triple asserted on the added graph is not seen through the store."
               Expect.isTrue queried "A triple asserted on the added graph is not seen by a query."
+
+          testCase "a batch that takes the staged quads over the stated count is refused at the first batch, at a later one and after a reopen, and the publish removes the stated count"
+          <| fun () ->
+              withDataset (fun path live ->
+                  let stated () =
+                      heldQuads live.Value.Dataset
+                      |> ok "held"
+                      |> List.filter (fun (quad: Quad) -> quad.Graph = Some Obrys.Domain.Namespaces.ControlGraph && quad.Triple.Predicate = Iri Obrys.Domain.Namespaces.StatedCount)
+
+                  let head () = position live.Value.Dataset |> ok "position"
+                  let before = head ()
+                  let first = stage live.Value.Dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphL (Some 1L) None, plenty)) (some "s" 2)
+                  Expect.equal first (Error(ImportRefused(MoreThanStated(1L, 2L)))) "A first batch over its stated count."
+                  let adopted = adopt live.Value.Dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 0L) None, plenty)) (some "a" 1)
+                  Expect.equal adopted (Error(ImportRefused(MoreThanStated(0L, 1L)))) "An adoption's first batch over its stated count."
+                  Expect.equal (head ()) before "A refused first batch wrote an entry."
+                  let import = stageBegin live.Value.Dataset 1L graphL (some "s" 2) 3L
+                  Expect.equal (stated () |> List.length) 1 "The first batch did not record its stated count."
+                  let before = head ()
+                  Expect.equal (stage live.Value.Dataset (metadataAt 2L) (Next import) (some "t" 2) |> Result.map snd) (Error(ImportRefused(MoreThanStated(3L, 4L)))) "A batch over the stated count."
+                  Expect.equal (head ()) before "A refused batch wrote an entry."
+                  reopen path live
+                  let dataset = live.Value.Dataset
+                  let import = openImports dataset |> ok "open" |> List.exactlyOne
+                  Expect.equal (stage dataset (metadataAt 3L) (Next import) (some "t" 2) |> Result.map snd) (Error(ImportRefused(MoreThanStated(3L, 4L)))) "A batch over the stated count after a reopen."
+                  stage dataset (metadataAt 4L) (Next import) (some "t" 1) |> ok "a batch up to the stated count" |> ignore
+                  Expect.equal (stage dataset (metadataAt 5L) (Next import) (some "u" 1) |> Result.map snd) (Error(ImportRefused(MoreThanStated(3L, 4L)))) "A batch once the stated count is reached."
+                  publish dataset (metadataAt 6L) import |> ok "publish" |> ignore
+                  Expect.isEmpty (stated ()) "The publish left the stated count in the control graph."
+                  Expect.equal (shownIn dataset graphL) (Set.ofList (some "s" 2 @ some "t" 1)) "The staged graph is not live."
+                  assertLaw live.Value)
 
           testCase "a reopen mid-stage and mid-adoption finds each import open, and each continues to its publish"
           <| fun () ->
@@ -368,8 +424,12 @@ let exampleTests =
                   Expect.equal (stageWith ImportSettings.Default (request graphL (Some 1L) (Some BatchesInPlace)) plenty) (Error(ImportRefused(UnitDiffers BatchesInPlace))) "A stage naming batches in place."
                   Expect.equal (openInPlace dataset (metadataAt 1L) ImportSettings.Default (request graphL None None)) (Error(ImportRefused(UnitDiffers StageThenPublish))) "An import in place under the default of stage then publish."
                   Expect.equal (stageWith ImportSettings.Default (request graphL None None) plenty) (Error(ImportRefused CountNotStated)) "A stage with no count."
-                  // Four old quads and one new at 1,288 bytes need 6,440 bytes, and 60 percent of 10,000 is 6,000.
-                  Expect.equal (stageWith ImportSettings.Default (request graphL (Some 1L) None) 10_000L) (Error(ImportRefused(DoesNotFit(6440L, 6000L, BatchesInPlace)))) "A replacement that does not fit."
+                  // Four old quads and one new at 3,072 bytes need 15,360 bytes, and 60 percent of 25,000 is 15,000.
+                  Expect.equal (stageWith ImportSettings.Default (request graphL (Some 1L) None) 25_000L) (Error(ImportRefused(DoesNotFit(15_360L, 15_000L, BatchesInPlace)))) "A replacement that does not fit."
+                  // And at 25,600 the allowed 15,360 bytes are just enough.
+                  Expect.isOk (Imports.estimate ImportSettings.Default 4L 1L 25_600L) "A replacement that just fits."
+                  // The estimate reads the stated count and not the first batch's, so ten stated with one sent need 43,008 bytes.
+                  Expect.equal (stageWith ImportSettings.Default (request graphL (Some 10L) None) 25_600L) (Error(ImportRefused(DoesNotFit(43_008L, 15_360L, BatchesInPlace)))) "A replacement whose stated count does not fit."
                   Expect.isOk (ImportSettings.Create(StageThenPublish, 1L, 100)) "The smallest settings."
                   Expect.isError (ImportSettings.Create(StageThenPublish, 0L, 60)) "Settings of no bytes a quad."
                   Expect.isError (ImportSettings.Create(StageThenPublish, 1288L, 101)) "Settings of a share over 100 percent."
@@ -396,7 +456,7 @@ let exampleTests =
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero }
+                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
                   importSeams.AddOrUpdate(dataset, seam)
                   let import, _ = adopt dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 3L) None, plenty)) (some "a" 2) |> ok "the first batch"
                   seam.DropNext <- true
@@ -411,4 +471,35 @@ let exampleTests =
                   Expect.isEmpty (shownIn dataset graphM) "Readers see the graph whose publish was refused."
                   let held = heldQuads dataset |> ok "held" |> Set.ofList
                   let replayed = rebuild live.Value.Log |> ok "replay" |> rebuiltQuads |> ok "replayed" |> Set.ofList
-                  Expect.notEqual held replayed "The seeded fault left the dataset equal to a replay, so the law would not catch it.") ]
+                  Expect.notEqual held replayed "The seeded fault left the dataset equal to a replay, so the law would not catch it.")
+
+          testCase "the publish's check accepts each distinct IRI of the staged graph once, with a table that lives for that check alone (answer 59)"
+          <| fun () ->
+              withDataset (fun _ live ->
+                  let dataset = live.Value.Dataset
+                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
+                  importSeams.AddOrUpdate(dataset, seam)
+
+                  // The distinct IRIs of a staged graph's quads, its own name among them.
+                  let irisOf (import: Import) (triples: Triple list) =
+                      let staged =
+                          match import.Held with
+                          | Staged(_, staged) -> staged.Text
+                          | InPlace _ -> failtest "An adoption is staged."
+
+                      let ofTerm (term: Term) =
+                          match term with
+                          | Iri iri -> [ iri ]
+                          | Literal(_, None, Some datatype) when datatype <> xsdString -> [ datatype ]
+                          | _ -> []
+
+                      staged :: (triples |> List.collect (fun triple -> ofTerm triple.Subject @ ofTerm triple.Predicate @ ofTerm triple.Object)) |> List.distinct |> List.length
+
+                  let typed (n: int) = { Subject = Iri(sprintf "https://example.org/obrys/typed/%d" (n % 2)); Predicate = Iri "https://example.org/obrys/p"; Object = Literal(string n, None, Some "http://www.w3.org/2001/XMLSchema#integer") }
+
+                  for graph, triples, at in [ graphL, some "a" 3 @ [ typed 1; typed 2; typed 3 ], 0L; graphM, some "b" 4, 10L ] do
+                      let import, _ = adopt dataset (metadataAt at) (Begin(ImportSettings.Default, request graph (Some(int64 triples.Length)) None, plenty)) triples |> ok "the batch"
+                      publish dataset (metadataAt (at + 1L)) import |> ok "publish" |> ignore
+                      Expect.equal seam.CheckedIris (Some(irisOf import triples)) (sprintf "The check of %s did not remember its graph's distinct IRIs alone." graph)
+
+                  assertLaw live.Value) ]

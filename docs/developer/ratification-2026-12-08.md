@@ -36,7 +36,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 ## 1. Items that need thought
 
-### T1. Answer 58, whether a clock gone back is refused (open)
+### T1. Answer 58, whether a clock gone back is refused (closed 2026-12-08)
+
+**Answered.** No refusal. Answer 58 stands, recorded as answer 62 of OB-KDR-008.
 
 **Choice.** An entry holds the time the host gave and a hybrid logical clock stamp that always rises. Nothing is refused when the host's time is earlier than the head's. The alternative is answer 48's refusal, which answer 58 replaced.
 
@@ -48,7 +50,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. LATTICE's own text supports both, and the reviewer expects the maintainer may prefer a refusal.
 
-### T2. OB-3c3, a provenance field in the commit metadata
+### T2. OB-3c3, a provenance field in the commit metadata (closed 2026-12-08)
+
+**Answered.** Add the field, with a required `authority` and an optional `source` digest, recorded as answer 63 of OB-KDR-008. Not yet built.
 
 **Choice.** The metadata holds cause, principal, profile, pack digest, the time and the stamp, and no provenance scope (OB-3c3's "no provenance field in the metadata", kept for that slice).
 
@@ -62,7 +66,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The maintainer will likely agree to the field and may want a different content for it.
 
-### T3. OB-3c3, the time written in UTC, so the offset the host gave is lost
+### T3. OB-3c3, the time written in UTC, so the offset the host gave is lost (closed 2026-12-08)
+
+**Answered.** Keep the offset, recorded as answer 64 of OB-KDR-008. Not yet built.
 
 **Choice.** The time is written in UTC to the tick, and the offset the host supplied is not kept.
 
@@ -76,7 +82,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. It turns on whether the host's offset is information the maintainer wants kept.
 
-### T4. Found here, replay refuses any pack digest or profile but the one in force
+### T4. Found here, replay refuses any pack digest or profile but the one in force (closed 2026-12-08)
+
+**Answered.** As leaned, recorded as answer 65 of OB-KDR-008. Not yet built.
 
 **Choice.** Not listed by a pack. The metadata's check, which replay runs on every entry, refuses a profile other than `obst:noProfileDeclared` and a pack digest other than `obst:noPackPinned`.
 
@@ -88,7 +96,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `expect agreement`. Correctness of replay across releases, at small cost.
 
-### T5. OB-3c4, the stated count is required and never compared with what is staged
+### T5. OB-3c4, the stated count is required and never compared with what is staged (closed 2026-12-08)
+
+**Answered.** As leaned, answer 66 of OB-KDR-008. Built on `leaning/import-estimate` and merged.
 
 **Choice.** An import by stage then publish must state its quad count, which feeds the memory estimate, and nothing compares it with the quads staged or published.
 
@@ -100,7 +110,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `expect agreement`. Robustness of the one guard against running out of memory.
 
-### T6. OB-3c6 and OB-3c4, the import estimate's default and what it counts
+### T6. OB-3c6 and OB-3c4, the import estimate's default and what it counts (closed 2026-12-08)
+
+**Answered.** Raise it now, answer 67 of OB-KDR-008, with BL-08 for a persistent store. Built on `leaning/import-estimate` and merged. What `available` means stays open, with the options in that branch's pack.
 
 **Choice.** `ImportSettings.Default` counts 1,288 bytes a quad against 60 percent of the memory available, and counts the old and the new graph together.
 
@@ -114,7 +126,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `expect a different answer` to the reviewer's leaning. With correctness and robustness first, we expect the maintainer to raise the default now.
 
-### T7. OB-3c6 and OB-3c4, answer 59's check at the publish
+### T7. OB-3c6 and OB-3c4, answer 59's check at the publish (closed 2026-12-08)
+
+**Answered.** The reviewer's leaning, answer 68 of OB-KDR-008. Built on `leaning/publish-check` and merged. The deferrals are debt row TD-26.
 
 **Choice.** The check, a count and an order-independent digest of every quad of the graph about to go live, is made with the writer mutex held and took 5.6 s at a million quads. OB-3c6 offers (a) the sum in four 64-bit words, (b) each distinct IRI accepted once, (c) the check across cores, (d) a and b, (e) the check before the mutex.
 
@@ -126,7 +140,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The maintainer has asked twice whether a deferred risk should be its own slice, and (e) is a design change.
 
-### T8. OB-3c6, the collector's default (answer 38)
+### T8. OB-3c6, the collector's default (answer 38) (closed 2026-12-08)
+
+**Answered.** As leaned, answer 69 of OB-KDR-008. Built on `leaning/collector` and merged.
 
 **Choice.** The figures favour the server collector, concurrent, with dynamic adaptation. The default is not set.
 
@@ -408,3 +424,17 @@ Each leaning is the smallest reading that holds, and each fact was checked. Acce
 - **The pack's measurements.** Taken as reported. Where a pack's figures disagree with each other or with the code, it is said (T12).
 - **LATTICE beyond the files named.** On the branch read, ADR-A131 and ADR-A68 were not read, since no item turned on the ledger or on erasure.
 - **The index.** `vyd find` answered weakly for a provenance field on each entry, for refusing a write whose time is behind the head, for an order-independent digest and for test seams. OB-KDR-008's answers 42 to 61 are indexed under one claim, so no answer was found by its own rule. A standard for seams (T10) and a store finding for SQLite would carry the last two.
+
+## 8. Built ahead of ratification, on branches not merged
+
+Each branch is pushed and stands apart from `main`, so a refusal costs a deleted branch. Each holds a Validation Pack under `docs/developer/validation/` with its commands, results, seeded faults and its own choices. None was run on Windows.
+
+| Branch | Items it answers | What it does | Choices it adds |
+|---|---|---|---|
+| `leaning/publish-check` | T7 | the publish's check sums in four 64-bit words and accepts each distinct IRI once, with the same digest. A publish of a million triples takes 3.8 s against 5.5 s | the cache's limit of 2^20 IRIs, and a digest text over 64 digits raising where it was reduced |
+| `leaning/restore-replay-first` | T21, TD-21, TD-23 | a restore replays the staged backup with every check opening applies before the record is read or the log touched, and the path checks are completed | the check passed as a function or the restore in two public halves, a replay in memory or a lighter one, and a backup cut at an entry boundary, which cannot be detected from the file |
+| `leaning/node-sharing` | T9, TD-20 | one engine node for each distinct term, in a table held for a replay, an import or an entry, with the engine's behaviour pinned by tests. Replay holds 1,297 bytes a quad against 2,454 on shared data, and 2,310 against 2,766 where every quad brings new terms | the table held for an import or for a batch, which measured better on one shape of data each |
+| `leaning/import-estimate` | T5, T6 | the default raised to 3,072 bytes a quad, and an import refused when what is staged passes its stated count | the margin, refusal or a new estimate, a new control term `obst:statedCount`, and what "available" means, which nothing computes today |
+| `leaning/collector` | T8 | the web host states server, concurrent and dynamic adaptation, logs the mode at start-up, and has an operator page. Worst read 28.8 ms against 157 ms at a million quads on four cores | the page's place, and whether the host refuses to start in another mode |
+
+Merging more than one needs care. `leaning/node-sharing` and `leaning/collector` both edit the `log-costs` spike, and `leaning/node-sharing` and `leaning/import-estimate` meet in one test's call.

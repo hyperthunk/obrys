@@ -1,5 +1,11 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- The collector's mode is ours and not a default of the SDK or the runtime (OB-KDR-008, answer 38). The server collector, concurrent, with dynamic adaptation (DATAS), gave the lowest worst read in OB-3c6's measurements at a peak working set near the workstation collector's. Set here and nowhere else, so the generated runtimeconfig.json carries all three. An operator turns the server collector or dynamic adaptation off by an environment variable, and concurrency off only in the deployed runtimeconfig.json, as docs/developer/collector.md says. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Obrys.Application/Obrys.Application.fsproj" />
   </ItemGroup>

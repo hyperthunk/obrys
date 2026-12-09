@@ -76,17 +76,17 @@ The row of answer 30, and two small tables beside it. Every statement is a const
 
 **The sequence guard.** An append runs one transaction that reads the head and the current epoch, compares them with what the writer expects, and inserts the row at the next sequence. A row already at that position, or a head or an epoch that moved, refuses the append and leaves the database as it was. On SQLite the transaction begins immediate, so the read and the insert are one write. On a server database the primary key decides a race, and question 14 asks whether `sequence` should also be unique on its own, so two writers in two epochs cannot both write sequence 901.
 
-**Metadata.** One text column, as answer 30 has it. The fields, by PRI-54 and answers 5, 6, 16 and 17.
+**Metadata.** One text column, as answer 30 has it. The fields, by PRI-54 and answers 5, 6, 16, 17 and 63 to 65, as OB-3c7 built them. Each field is checked at the door and again at replay, and only the door compares the pack digest and the profile with the values in force (answer 65).
 
 | Field | Holds | Checked at the store's door and again at replay |
 |---|---|---|
 | cause | a kind from a closed set coined in OB-3c (question 19), for example an edit, a staged batch, a publish, a marker of an import in place, the load of a shipped vocabulary or a restore, and an opaque identifier of the request or import | the kind in the set, the identifier present and bounded |
 | principal | an opaque identifier, never a name or an address (answer 17) | present, bounded, printable ASCII (a hypothesis to be confirmed with sign-in's record) |
-| pack digest | the pinned LATTICE release's digest and the version of Obrys's own ontology, as two fields (answer 6) | each in its form. No release is pinned yet and no ontology exists, so question 7 asks what OB-3c writes |
-| profile | the one value coined in OB-3c that says no profile is declared (answer 16) | equal to that value until a profile is declared |
-| transaction time | the instant the host passed in, written in UTC to a fixed precision | read back to the same text. Never compared with a clock, and never an ordering key (answer 5) |
-| provenance scope | the authority, which for the log is authoritative, and where an entry names a file, that file's key and digest (from OB-3e) | present, and a file's digest in its form |
-| format | the version of the metadata's own form | a version this build reads |
+| pack digest | `obst:noPackPinned` until OB-3 pins a release (answer 47), then the digest of the pinned LATTICE release together with the version of Obrys's own ontology, as one field (answer 6) | well formed is `obst:noPackPinned` or `sha256:` and 64 lower-case hex digits. The door writes the value in force alone |
+| profile | `obst:noProfileDeclared` until a persistence profile is declared (answer 16) | well formed is `obst:noProfileDeclared` or an http or https IRI the store holds as written, of at most 512 characters and outside the store's namespace. The door writes the value in force alone |
+| transaction time, `recordedAt` | the time the host supplied, with its offset (answer 64), written in XML Schema 1.1's canonical form of an `xsd:dateTime`, to the tick, with no trailing zero in the fraction and none where it is zero, and `Z` for a zero offset. Format 1 wrote the instant in UTC with seven digits | read back to the same value, instant and offset, and refused unless the text is canonical. An offset from -14:00 to +14:00. Never compared with a clock or with another entry's time, and never an ordering key (answers 5, 58 and 62) |
+| provenance | from format 2 (answer 63). `authority`, by ADR-A65's names, `authoritative` where the patch touches a quad outside the control graph and `derived-operational` where it touches the control graph alone. `source`, where known, the `sha256:` digest of what the content came from, which `initialise` gives as the digest of its whole content written as one patch (TD-25). No `derivedFrom` until a graph is derived. From OB-3e a file's digest | the authority one of the two names and, at replay, the one its patch gives. A source in its form |
+| format | 1 or 2. The door writes 2. Replay reads both, and refuses a format 1 entry after a format 2 one and an unknown format, naming the position | a version this build reads |
 
 How the metadata is written, a canonical JSON object by RFC 8785 or a small RDF description in ADR-A65's shape, is question 6. Neither is LATTICE's form, since LATTICE has none in code.
 
@@ -193,7 +193,7 @@ The test of "an IRI the engine would rewrite" is that the platform's URI type gi
 
 **Open.** The store opens the log the configuration names, checks the schema version, the application identifier and the settings, and reads the epoch. A missing file is refused (section 2).
 
-**Rebuild.** The store reads every entry from the first through the interface's cursor, so the log is never held whole (PRI-57), and for each one checks, in order, the position (the next sequence, with no gap and no repeat), the metadata, the compressed size, the decompressed text within its cap, the digest, that the text is canonical, that each term passes the doors' checks, and the patch rules against the state so far. It then applies the patch. Readers are not admitted until the rebuild has finished, so no one reads a partial graph.
+**Rebuild.** The store reads every entry from the first through the interface's cursor, so the log is never held whole (PRI-57), and for each one checks, in order, the position (the next sequence, with no gap and no repeat), the metadata, the compressed size, the decompressed text within its cap, the digest, that the text is canonical, that each term passes the doors' checks, that the authority the metadata records is the one the patch gives, and the patch rules against the state so far. It then applies the patch. Readers are not admitted until the rebuild has finished, so no one reads a partial graph.
 
 **Determinism.** Replay is a fold of the apply over the entries. Two entries are independent where neither's quads, control triples included, meet the other's, so applying them in either order gives the same state and passes the same checks. The law is shown on the fold itself, with entries permuted where independent and the fold repeated (PRI-58). The store reads entries in sequence order alone, so no permutation reaches a real replay, and the law is what makes a snapshot with its tail (OB-3d) and a carried history trustworthy.
 

@@ -110,11 +110,11 @@ let private execute (side: Side) (shown: string -> Set<Triple>) (begun: Import l
                 written (change dataset metadata (triplesOf graph adding @ control) (triplesOf graph removed))
             | StageBegin(g, batch, extra, tight) ->
                 let batch = List.distinct batch
-                let request: ImportRequest = { Graph = graphAt g; QuadCount = Some(int64 (batch.Length + extra)); Unit = None }
+                let request: ImportRequest = { Graph = graphAt g; QuadCount = Some(stated batch extra); Unit = None }
                 kept (stage dataset metadata (Begin(settings, request, available tight)) batch)
-            | AdoptBegin(g, batch) ->
+            | AdoptBegin(g, batch, extra) ->
                 let batch = List.distinct batch
-                let request: ImportRequest = { Graph = graphAt g; QuadCount = Some(int64 batch.Length); Unit = None }
+                let request: ImportRequest = { Graph = graphAt g; QuadCount = Some(stated batch extra); Unit = None }
                 kept (adopt dataset metadata (Begin(settings, request, available false)) batch)
             | StagedNext(slot, batch) ->
                 match pickOf StageThenPublish slot with
