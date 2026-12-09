@@ -54,3 +54,22 @@ jobs:
           path: artifacts/coverage/report
           if-no-files-found: error
           retention-days: 14
+
+  # The Debug build on one system, so the tests of the fault injectors, compiled under OBRYS_FAULT_INJECTION in Debug alone, run on every change (STD-2). The Release legs above stay the evidence for what ships and for coverage.
+  debug:
+    name: build and test in Debug (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore in locked mode
+        run: dotnet restore --locked-mode
+      - name: Build
+        run: dotnet build --no-restore --configuration Debug
+      - name: Test
+        run: dotnet test --no-build --configuration Debug

@@ -1,5 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
+  <!-- The one statement of OBRYS_FAULT_INJECTION, the symbol under which the store's fault injectors and the tests that use them compile (STD-2). Debug alone, so the Release build ships no path that fails an apply or drops a quad on request. Here and not in Directory.Build.props, since the SDK gives Configuration its default after that file is read. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);OBRYS_FAULT_INJECTION</DefineConstants>
+  </PropertyGroup>
   <!-- Imported after each project's own file, so IsTestProject is known here and is not in Directory.Build.props. -->
   <ItemGroup Condition="'$(IsTestProject)' == 'true'">
     <!-- The coverage extension of the testing platform. It does nothing unless a run asks for it by the coverlet option, as tools/coverage.fsx does (OB-KDR-005, addendum of 2026-12-07, Proposed). A test package, so a source project never takes it. -->
