@@ -105,6 +105,16 @@ Each fault was built into `SparqlEngine.fs` alone, the store's test lists named 
 | f5, replay shares nothing | "The replay made more than one node for a term" |
 | f6, a table for each batch of an import, the alternative | "An open adopt holds other than one table". Answers stay the same |
 
+## A persistent map behind the node table
+
+Run on 2026-12-09 in [map-candidates](../../../spikes/map-candidates/README.md), against FSharp.HashCollections at `cab2fc3`, compiled unchanged behind a module of ours. Its source is not kept in the repository.
+
+- **In isolation, at a million keys,** the node table's `Dictionary` built at 230 ns a key and hit at 715 ns on `shared`. The library built at 3,031 ns, allocating 2,769 bytes a key, paused the collector 1.6 s, and hit at 906 ns. At 5 million keys on `unique` its build paused the collector 13 s.
+- **End to end,** with the library behind the node table, replay of a million `unique` quads took 49.7 s (48.5 to 50.7) against 33.3 and 34.8 s for two runs as built, and peaked 300 to 450 MiB higher. The held bytes a quad were unchanged. Every property and identity test of sharing passed with it. The store's surface test failed, since the library's public types joined the store's assembly.
+- **An ordinal comparer for the term**, the framework's winner in isolation, gained nothing beyond the drift of up to 4 s between runs of the code as built.
+- So we lean to keeping the table a `Dictionary` with the default comparer. The library wins only in the plan, where the spike sets out the options for the maintainer.
+- **Decision, 2026-12-09.** The maintainer decided on no dependency and no copied source. We build a small plan collection of our own, option (d) of the spike, and any idea taken from the library is rebuilt as our own code.
+
 ## What could not be shown
 
 - **5 million quads.** The spike's estimate of what a run needs, 4,000 bytes a quad and 600 MiB, is over the 60 percent of free memory it allows, so neither shape was run.
