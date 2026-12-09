@@ -170,7 +170,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The import half is a measurement still owed.
 
-### T10. OB-3m, the seam in shipped code, and the others like it
+### T10. OB-3m, the seam in shipped code, and the others like it (closed 2026-12-09)
+
+**Answered.** The fault injectors leave the Release build and the observing seams stay, recorded as answer 70 of OB-KDR-008. The build is in progress on a branch and is not yet merged.
 
 **Choice.** `PlanSeam` is internal, a weak table by dataset that only tests write, and every plan pays one lookup of it. The other answer is a test-only build.
 
@@ -184,7 +186,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. Fault injectors in the shipped binary are a fair reason to refuse.
 
-### T11. OB-3m, how the store finds what to copy (decision 2)
+### T11. OB-3m, how the store finds what to copy (decision 2) (closed 2026-12-09)
+
+**Answered.** Option (a) as built, with no debt recorded and two corrections to this review, recorded as answer 71 of OB-KDR-008.
 
 **Choice.** The store runs the plan under the read lock until the plan asks for a scheme's members, and names three IRIs of the plan's reads.
 
@@ -193,6 +197,8 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 **Facts checked.** The three IRIs are in the store (`src/Obrys.Store/SparqlEngine.fs:515-519`) and the plan's public surface is one entry by OB-KDR-007 decision 4 (`docs/architecture/decisions/OB-KDR-007-eligibility-evaluated-at-run-time.md:30`), so the leaning's facts hold. One more fact bears on it. The copy is found by raising `SchemeReached` through `Evaluation.plan` and its absence by raising `NotCopied` (`src/Obrys.Store/SparqlEngine.fs:491-494`, `:598`, `:706`, `:725`). `AGENTS.md` says "A refusal is a value, never an exception used for control" (`AGENTS.md:93`). The reader interface returns plain lists (`src/Obrys.Eligibility/Reader.fs:9` and `:11`), so a reader cannot stop the plan any other way.
 
 **Leaning, this review's.** Agree, and name the exceptions in the same debt row, so keeping the coupling is a recorded exception to the rule and not a silent one. Since OB-KDR-007 decision 4 expects a LATTICE component to replace `Obrys.Eligibility`, ask LATTICE whether its plan can state the reads it needs before it walks, which would end the coupling and the exceptions together.
+
+**Corrected 2026-12-09.** Two points above do not hold. The rule at `AGENTS.md:93` governs how code reports an error, and `SchemeReached` and `NotCopied` report none. They end a walk early through a reader whose methods return plain lists, so the rule does not apply and the exceptions need no debt row. LATTICE has no plan built against a live store. Its `ConceptPlan` and the like are a compiler's intermediate form, compiled from a whole graph in memory, so there is nothing to ask whether a plan can state its reads before it walks.
 
 **Otherwise.** Option (b) changes `Obrys.Eligibility`'s surface, about two days. Option (c) adds a write counter `SurfaceTests` pins.
 
@@ -335,7 +341,7 @@ The threat model's revision for the epoch record and for a backup taken as input
 - **OB-3c6, the current default.** "The current default (workstation concurrent)" holds for the spikes and tests and not for the web host, which runs the server collector by the Web SDK's default (T8).
 - **OB-3c4, the stopwatch seam.** Said to be removed, it is in the committed code (T10).
 - **OB-3m, decision 1a.** The cost per link is about 30 ns, not 0.13 µs (T12).
-- **OB-3m, the reviewer's leaning.** Its facts hold, and the exceptions it relies on are against `AGENTS.md:93` (T11).
+- **OB-3m, the reviewer's leaning.** Its facts hold, and the exceptions it relies on are against `AGENTS.md:93` (T11). Corrected 2026-12-09, the rule governs how code reports an error and these exceptions report none, so it does not apply (T11).
 - **OB-3c5, the sketch's principal for `initialise`.** The sketch has the principal "the application's own" (sketch, section 5), and the code takes the caller's (N6).
 - **Answer 56, the configured caps.** No configuration reaches them (T18).
 - **The patterns guide on `pat:hlc`.** It says the borrow keeps "pat:hlc's sh:pattern" (LATTICE `docs/architecture/rdf-sparql-patterns-guide.md:1296`), and no shape on the branch read declares a pattern for `pat:hlc`. So the node's rule Obrys coined (N2) has nothing in LATTICE to agree with.
