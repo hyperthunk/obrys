@@ -9,6 +9,7 @@ open FsCheck
 open FsCheck.FSharp
 open Obrys.Store
 open Obrys.Store.Commit
+open Obrys.Store.Log.MetadataText
 open Obrys.Store.Tests.Generators
 open Obrys.Store.Tests.LogSupport
 

@@ -19,6 +19,7 @@
     <Compile Include="CapsTests.fs" />
     <Compile Include="PinTests.fs" />
     <Compile Include="RestoreTests.fs" />
+    <Compile Include="EpochMetadataTests.fs" />
     <!-- After the generated extensions, as the testing platform asks of an entry point of our own in F#. -->
     <CompileAfter Include="Program.fs" />
   </ItemGroup>
