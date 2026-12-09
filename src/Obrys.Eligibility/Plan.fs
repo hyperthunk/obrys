@@ -18,8 +18,10 @@ type internal SchemeRead =
     { Scheme: Term
       /// The facts that chose the scheme, the condition's contract and either the binding's scheme or the contract's bound scheme.
       Resolution: Fact list
-      Members: Set<Term>
-      Links: Map<Term, Term list>
+      /// The members, held for a lookup by hash with equality by content (`TermSet`).
+      Members: TermSet
+      /// Each member's links of the relation to other members, sorted.
+      Links: TermMap<Term list>
       /// Whether any member has a link of the relation to another member (L14). An ignored link does not count.
       HasLinks: bool
       /// The links of the relation with one end a member and the other outside the members or not an IRI, which no decision reads, sorted.
@@ -238,13 +240,13 @@ module internal Planning =
 
     /// Reads the scheme's members and their links of the relation once. The walk stays among the members, so a link with an end outside them is ignored and listed. A cycle among the members is refused where the condition walks the relation (L9), and otherwise held for a warning, since a match by equality never follows a link (OB-KDR-007, addenda of 2026-12-06). A cycle that passes through a concept outside the scheme is broken by the restriction and is no cycle of the scheme, as in LATTICE's plan module.
     let private readScheme (reader: IGraphReader) (walks: bool) (relation: Term) (scheme: Term) (resolution: Fact list) : Result<SchemeRead, Refusal> =
-        let members = reader.Subjects(Names.inScheme, scheme) |> Set.ofList
-        let ordered = Set.toList members
+        let ordered = reader.Subjects(Names.inScheme, scheme) |> List.distinct |> List.sort
+        let members = TermSet.ofSeq ordered
 
         // A blank node or a literal is never walked, so a link to one is ignored even where the node is a member.
         let inside (value: Term) =
             match value with
-            | Iri _ -> members.Contains value
+            | Iri _ -> TermSet.contains value members
             | _ -> false
 
         let outgoing = ordered |> List.map (fun concept -> concept, all reader concept relation)
@@ -258,10 +260,10 @@ module internal Planning =
             ordered
             |> List.collect (fun concept ->
                 reader.Subjects(relation, concept)
-                |> List.filter (fun lower -> not (members.Contains lower))
+                |> List.filter (fun lower -> not (TermSet.contains lower members))
                 |> List.map (fun lower -> fact lower relation concept))
 
-        let held = Map.ofList links
+        let held = TermMap.ofSeq links
 
         let cyclic = firstOnCycle links
 

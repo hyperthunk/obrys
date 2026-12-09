@@ -9,7 +9,7 @@ let private single (plan: Plan) (offered: Fact list) (candidate: Term) : Decisio
     let named (property: Term) (concept: Term) = fact plan.Condition property concept
 
     match plan.Scheme with
-    | Read scheme when not (scheme.Members.Contains candidate) -> Undetermined(OutsideScheme, offered @ scheme.Resolution)
+    | Read scheme when not (TermSet.contains candidate scheme.Members) -> Undetermined(OutsideScheme, offered @ scheme.Resolution)
     | _ ->
         let scheme, read =
             match plan.Scheme with
@@ -17,7 +17,9 @@ let private single (plan: Plan) (offered: Fact list) (candidate: Term) : Decisio
             | _ -> None, offered
 
         let step (concept: Term) =
-            scheme |> Option.bind (fun found -> Map.tryFind concept found.Links) |> Option.defaultValue []
+            match scheme with
+            | Some found -> TermMap.tryFind concept found.Links |> ValueOption.defaultValue []
+            | None -> []
 
         let hierarchical = plan.Strategy = Hierarchical
 
@@ -52,7 +54,7 @@ let private single (plan: Plan) (offered: Fact list) (candidate: Term) : Decisio
                         match scheme with
                         | Some found when hierarchical ->
                             plan.Excluded
-                            |> List.filter found.Members.Contains
+                            |> List.filter (fun excluded -> TermSet.contains excluded found.Members)
                             |> List.tryPick (fun excluded ->
                                 let up = Walk.reach step excluded
 
