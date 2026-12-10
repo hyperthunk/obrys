@@ -6,6 +6,7 @@
     <Compile Include="Settings.fs" />
     <Compile Include="SqliteLog.fs" />
     <Compile Include="EpochFile.fs" />
+    <Compile Include="EpochMetadata.fs" />
     <Compile Include="Restore.fs" />
   </ItemGroup>
   <ItemGroup>

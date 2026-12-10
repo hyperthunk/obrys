@@ -35,8 +35,8 @@ let main args =
     let started = Stopwatch.StartNew()
     printfn "log-restore, %s, %d cores, runtime %s, folder on %s" (Runtime.InteropServices.RuntimeInformation.OSDescription) Environment.ProcessorCount (Environment.Version.ToString()) (DriveInfo(root).DriveFormat)
     printfn ""
-    printfn "| Entries | File MiB | Backup while held ms | Restore ms | Second restore ms | Reopen and read whole ms |"
-    printfn "|---|---|---|---|---|---|"
+    printfn "| Entries | File MiB | Backup while held ms | Appends beside it | Longest write beside it ms | Restore ms | Second restore ms | Reopen and read whole ms |"
+    printfn "|---|---|---|---|---|---|---|---|"
 
     try
         for entries in [ 10_000; 40_000; 160_000 ] do
@@ -50,7 +50,7 @@ let main args =
                 let path = Path.Combine(folder, "log.db")
                 let record = Path.Combine(folder, "log.epochs")
                 let backup = Path.Combine(folder, "backup.db")
-                Restore.create (options path) record time |> ok "create"
+                Restore.create (options path) record "spike" time |> ok "create"
                 let log = SqliteLog.openFile (options path) |> ok "open"
                 let data = Array.zeroCreate<byte> typical
                 Random(7).NextBytes data
@@ -59,16 +59,40 @@ let main args =
                     let expected = { Epoch = log.Epoch() |> ok "epoch"; Head = log.Head() |> ok "head" |> Option.map (fun p -> p.Sequence) }
                     log.Append(expected, entryOf data) |> ok "append" |> ignore
 
+                // A writer appends beside the backup, so the wait an append meets is measured and not inferred (item T14 of the review of 2026-12-08). Mutation of a measurement, local to this block.
+                let stop = ref false
+                let started = new Threading.ManualResetEventSlim(false)
+
+                let writer =
+                    Threading.Tasks.Task.Run(fun () ->
+                        let mutable longest = 0.0
+                        let mutable count = 0
+                        started.Set()
+
+                        while not stop.Value do
+                            // The whole round of a writer, the reads of the epoch and the head and the append, since the backup may hold any of the three.
+                            let watch = Stopwatch.StartNew()
+                            let expected = { Epoch = log.Epoch() |> ok "epoch"; Head = log.Head() |> ok "head" |> Option.map (fun p -> p.Sequence) }
+                            log.Append(expected, entryOf data) |> ok "an append beside the backup" |> ignore
+                            longest <- max longest (ms watch)
+                            count <- count + 1
+
+                        count, longest)
+
+                started.Wait()
                 let watch = Stopwatch.StartNew()
                 let captured = Restore.backup log backup |> ok "the backup"
                 let backupMs = ms watch
+                stop.Value <- true
+                let beside, longest = writer.Result
                 log.Dispose()
+                let held = captured.Head |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
                 let size = (FileInfo backup).Length / int64 mib
                 let watch = Stopwatch.StartNew()
-                let first = Restore.restore (options path) record backup time |> ok "the restore"
+                let first = Restore.restore (options path) record backup "spike" time |> ok "the restore"
                 let restoreMs = ms watch
                 let watch = Stopwatch.StartNew()
-                let second = Restore.restore (options path) record backup time |> ok "the second restore"
+                let second = Restore.restore (options path) record backup "spike" time |> ok "the second restore"
                 let secondMs = ms watch
                 let watch = Stopwatch.StartNew()
                 let reopened = SqliteLog.openFile (options path) |> ok "reopen"
@@ -79,10 +103,10 @@ let main args =
                 let readMs = ms watch
                 reopened.Dispose()
 
-                if rows <> entries || captured.Head |> Option.map (fun p -> p.Sequence.Value) <> Some(int64 entries) || first.Epoch.Value <> 2L || second.Epoch.Value <> 3L then
-                    failwithf "wrong result: rows %d, backup %A, epochs %d and %d" rows captured first.Epoch.Value second.Epoch.Value
+                if int64 rows <> held || held < int64 entries || held > int64 (entries + beside) || first.Epoch.Value <> 2L || second.Epoch.Value <> 3L then
+                    failwithf "wrong result: rows %d, backup %A, appends beside it %d, epochs %d and %d" rows captured beside first.Epoch.Value second.Epoch.Value
 
-                printfn "| %d | %d | %.1f | %.1f | %.1f | %.1f |" entries size backupMs restoreMs secondMs readMs
+                printfn "| %d | %d | %.1f | %d | %.1f | %.1f | %.1f | %.1f |" entries size backupMs beside longest restoreMs secondMs readMs
                 Directory.Delete(folder, true)
     finally
         if args.Length = 0 then

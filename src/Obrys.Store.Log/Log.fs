@@ -201,6 +201,9 @@ module Entry =
 /// An entry at its position, as a database gives it back.
 type Row = { Position: Position; Entry: Entry }
 
+/// The position a copy of a log holds, its epoch and its head, none for an empty log. Declared before `Expectation`, which has fields of the same names, so a record written with those names is an expectation unless its type is given.
+type Captured = { Epoch: Epoch; Head: Position option }
+
 /// What a writer expects of the log when it appends, the epoch it opened under and the head it last saw, none for an empty log.
 type Expectation = { Epoch: Epoch; Head: Sequence option }
 
@@ -225,3 +228,19 @@ type ILog =
     abstract ReadFrom: first: Sequence -> Result<IRowCursor, LogFailure>
     /// Begins an epoch the restore command allocated, recording its record. Used only by that command (OB-3c5). The epoch must come after the current one, and the next entry takes it with the next sequence.
     abstract BeginEpoch: epoch: Epoch * record: LogText -> Result<unit, LogFailure>
+
+/// Why a log gave no copy of itself. Nothing the copy made is left at the destination.
+type BackupFailure =
+    /// The destination is not a path the copy takes, for this reason, for example since it is not fully qualified or is one of the log's own files.
+    | DestinationRefused of reason: string
+    /// A file is already at the destination, and it is left as it was.
+    | DestinationExists of path: string
+    /// The log refused, for example since it is closed, or the database failed.
+    | BackupLogFailed of LogFailure
+    /// The log has no way to copy itself, as a log of a server database, which that database's own tools back up.
+    | BackupUnsupported
+
+/// A log that copies itself while it is held, whole and at one position between two appends, to a new file, as a database with a backup interface can (OB-KDR-008, answer 53, item T14 of the review of 2026-12-08). Apart from `ILog`, since a server database is backed up by its own tools and a test's log need not copy itself.
+type ILogBackup =
+    /// Copies the log to a new file at the destination, a fully qualified path that is not one of the log's files, and gives the position the copy holds. Appends wait while it runs, as they wait for any other call of the log.
+    abstract Backup: destination: string -> Result<Captured, BackupFailure>

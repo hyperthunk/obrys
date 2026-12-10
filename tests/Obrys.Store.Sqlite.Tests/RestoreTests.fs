@@ -17,11 +17,14 @@ open Obrys.Store.Sqlite.Tests.Support
 /// A fixed instant, so no test reads the clock.
 let private time = DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero)
 
+/// The operator's principal, an opaque identifier.
+let private principal = "operator-1"
+
 /// A log and its epoch record, made by the create command in the folder, and the record's path.
 let private created (folder: TempFolder) : string * string =
     let path = folder.File "log.db"
     let recordPath = folder.File "log.epochs"
-    Restore.create (options path smallCaps) recordPath time |> ok "create"
+    Restore.create (options path smallCaps) recordPath principal time |> ok "create"
     path, recordPath
 
 let private openAt (path: string) : ILog = SqliteLog.openFile (options path smallCaps) |> ok "open"
@@ -46,7 +49,7 @@ let private epochTable (path: string) : string =
     scalar path "SELECT group_concat(epoch || ':' || began_at, ',') FROM (SELECT epoch, began_at FROM log_epoch ORDER BY epoch)"
 
 let private restoreAt (path: string) (recordPath: string) (backupPath: string) : Result<Restored, CommandFailure> =
-    Restore.restore (options path smallCaps) recordPath backupPath time
+    Restore.restore (options path smallCaps) recordPath backupPath principal time
 
 // ---------------------------------------------------------------------------------------------- the model
 
@@ -166,8 +169,8 @@ let tests =
 
               Expect.equal
                   (scalar path "SELECT record FROM log_epoch WHERE epoch = 3")
-                  "{\"backup\":{\"epoch\":1,\"head\":4},\"kind\":\"restore\",\"restoredAt\":\"2026-12-07T09:00:00.0000000Z\"}"
-                  "The record of the epoch names the backup's position and the time supplied."
+                  "{\"backup\":{\"epoch\":1,\"head\":4},\"format\":2,\"kind\":\"restore\",\"principal\":\"operator-1\",\"restoredAt\":\"2026-12-07T09:00:00Z\"}"
+                  "The record of the epoch names the backup's position, the operator's principal and the time supplied, in format 2."
 
               Expect.isFalse (File.Exists(path + ".restoring")) "No staging file is left."
 
@@ -400,17 +403,22 @@ let tests =
               let path, recordPath = created folder
               Expect.equal (recordAt recordPath) (recordOf 1L Begun) "Create records epoch 1, begun."
               Expect.equal (epochTable path) "1:1" "The log records epoch 1 from sequence 1."
-              Expect.equal (Restore.create (options path smallCaps) recordPath time) (Error(RecordExists recordPath)) "An existing record is refused."
+
+              Expect.equal
+                  (scalar path "SELECT record FROM log_epoch WHERE epoch = 1")
+                  "{\"createdAt\":\"2026-12-07T09:00:00Z\",\"format\":2,\"kind\":\"create\",\"principal\":\"operator-1\"}"
+                  "The record of epoch 1 names the operator's principal and the time supplied, in format 2."
+              Expect.equal (Restore.create (options path smallCaps) recordPath principal time) (Error(RecordExists recordPath)) "An existing record is refused."
 
               let fresh = folder.File "fresh.db"
-              Expect.equal (Restore.create (options fresh smallCaps) recordPath time) (Error(RecordExists recordPath)) "An existing record is refused for a new log."
+              Expect.equal (Restore.create (options fresh smallCaps) recordPath principal time) (Error(RecordExists recordPath)) "An existing record is refused for a new log."
               Expect.isFalse (File.Exists fresh) "No log is made."
 
               let freshRecord = folder.File "fresh.epochs"
-              Expect.equal (Restore.create (options path smallCaps) freshRecord time) (Error(LogRefused(SqliteLog.FileExists path))) "An existing log is refused."
+              Expect.equal (Restore.create (options path smallCaps) freshRecord principal time) (Error(LogRefused(SqliteLog.FileExists path))) "An existing log is refused."
               Expect.isFalse (File.Exists freshRecord) "No record is made."
 
-              match Restore.create (options fresh smallCaps) fresh time with
+              match Restore.create (options fresh smallCaps) fresh principal time with
               | Error(InvalidPath _) -> ()
               | other -> failtestf "A record at the log's path should be refused, and gave %A." other
 

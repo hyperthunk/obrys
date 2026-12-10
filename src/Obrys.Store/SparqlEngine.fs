@@ -859,6 +859,8 @@ type DatasetFailure =
     | LogFault of reason: string
     /// An import's operation was refused, for this reason. Nothing changed.
     | ImportRefused of ImportRefusal
+    /// A backup gave no copy, for this reason, and nothing it made is left at the destination.
+    | BackupFailed of BackupFailure
 
 /// Why a dataset could not be opened from its log.
 type OpenFailure =
@@ -1082,6 +1084,23 @@ let position (dataset: Dataset) : Result<Position option, DatasetFailure> =
     read dataset (fun () -> dataset.Backing |> Option.bind (fun backing -> backing.Head))
     |> Option.map Ok
     |> Option.defaultValue (Error Closed)
+
+/// Backs up the dataset's log to a new file at the destination while the dataset runs, and gives the position the copy holds (OB-KDR-008, answer 53, item T14 of the review of 2026-12-08). The dataset takes none of its own locks for the copy, only the read lock for a moment to see it is open, so readers and writers go on beside it. The log copies itself under its own lock (`ILogBackup`), so an append waits for the copy as it waits for any other call of the log, and the copy holds one position of the log. That position may be one entry past what readers see, where an append has committed and its apply has not. Refused as a value for a dataset with no log, a disposed one, one disposed during the copy, and one whose log cannot copy itself.
+let backup (dataset: Dataset) (destination: string) : Result<Captured, DatasetFailure> =
+    let isOpen () = read dataset ignore |> Option.isSome
+
+    match dataset.Backing with
+    | None -> Error NotBackedByLog
+    | Some _ when not (isOpen ()) -> Error Closed
+    | Some backing ->
+        match backing.Log with
+        | :? ILogBackup as copier ->
+            match copier.Backup destination with
+            | Ok captured -> Ok captured
+            // The log refuses once the dataset disposed it, which the dataset reports as its own refusal.
+            | Error(BackupLogFailed LogFailure.Closed) when not (isOpen ()) -> Error Closed
+            | Error failure -> Error(BackupFailed failure)
+        | _ -> Error(BackupFailed BackupUnsupported)
 
 // ---------------------------------------------------------------------------------------------- the write path
 
