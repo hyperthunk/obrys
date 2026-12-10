@@ -71,3 +71,9 @@ Asked for by the maintainer, 2026-12-07, and decided as answer 42 of OB-KDR-008.
 
 `Obrys.Store` references `Obrys.Store.Log`. `Obrys.Application` will reference each database project and choose one by configuration, from OB-3c3. A database project never references `Obrys.Store` or the engine, even transitively, and a layer test in `tests/Obrys.Store.Tests` holds that. Each further database, PostgreSQL in OB-3f and SQL Server in OB-3k, adds one project of the same shape and no addendum of its own.
 
+
+## Addendum, 2026-12-10: the SDK is pinned exactly
+
+Accepted by the maintainer, 2026-12-10. `global.json` names one SDK version and sets `rollForward` to `disable`, so a build uses that SDK or stops. Until now it allowed the latest patch. An SDK brings versions of packages a web project references implicitly, and the lock files record them, so a new patch of the SDK made a locked restore fail on a commit that changed nothing. That happened on 2026-12-10, when SDK 10.0.405 asked for `Microsoft.AspNetCore.App.Internal.Assets` 10.0.16 against a lock file holding 10.0.15.
+
+An SDK patch now arrives in one commit that moves `global.json` and `mise.toml` together and regenerates the lock files with `dotnet restore --force-evaluate`. The cost is that a security patch of the SDK waits for that commit, so we move the pin when a patch is released. The pin moved to 10.0.405 with this addendum.
