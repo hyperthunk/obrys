@@ -14,6 +14,7 @@
     <Compile Include="GeneratorTests.fs" />
     <Compile Include="ExampleTests.fs" />
     <Compile Include="ResultExpressionTests.fs" />
+    <Compile Include="TermCollectionTests.fs" />
     <Compile Include="SurfaceTests.fs" />
   </ItemGroup>
   <ItemGroup>
