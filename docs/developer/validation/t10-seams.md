@@ -69,3 +69,7 @@ From the worktree's root, with the SDK on the path. The branch's runs are of the
 | STD-1 enforced by review alone | keep, or a check that a seam's table is read only through `TryGetValue` and never written outside tests |
 | the spike's hold column dropped | keep, or measure the hold in the spike by compiling a copy of the write path under a spike-only symbol, as `plan-copy` does with `Seam` |
 | pending design decision 2 | as its row lists |
+
+## Addendum, 2026-12-10, the Debug failure closed
+
+The maintainer chose that the surface test passes over the types the compiler makes (OB-KDR-008, answer 75), and pending design decision 2 left with it. The test tells such a type by the compiler's marker or by a name no source can write. This branch then took in `main`, with the plan's own collections and the record of an epoch, and one conflict in `src/Obrys.Store/SparqlEngine.fs` was resolved by keeping both sides without the stopwatch. On the merged tree, `dotnet build` gave 0 warnings and 0 errors in Release and in Debug, `dotnet test -c Release` passed 1,130 of 1,130, and `dotnet test -c Debug` passed 1,132 of 1,132. Coverage was not run again on the merged tree. The model's `FailApply` command stays compiled out of Release, so a pinned seed gives a different sequence of commands in the two builds, which stands as built until someone asks for one seed to mean one sequence.

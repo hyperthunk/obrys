@@ -204,7 +204,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The rule on exceptions may make the maintainer prefer (b) now.
 
-### T12. OB-3m, what the copy holds of the relation (decision 1)
+### T12. OB-3m, what the copy holds of the relation (decision 1) (closed 2026-12-09)
+
+**Answered.** Option (a) as built, with TD-14 saying the case of a small scheme in a dataset of many large hierarchies is to be measured before a second path is built, recorded as answer 72 of OB-KDR-008.
 
 **Choice.** Every link of the walked relation in the whole dataset, by one pass of the engine's index, rather than a lookup for each member or both by size.
 
@@ -216,7 +218,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. It defers a risk no one has measured (many hierarchies).
 
-### T13. OB-3c5, the record of each epoch has no principal and is not written canonically
+### T13. OB-3c5, the record of each epoch has no principal and is not written canonically (closed 2026-12-09)
+
+**Answered.** The record is written with the RFC 8785 writer and names the operator's principal, recorded as answer 73 of OB-KDR-008. To be built, not yet built.
 
 **Choice.** `log_epoch` holds a JSON record of each restore and of the create, with the time the host supplied.
 
@@ -228,7 +232,9 @@ The 77 items cover the 77 choices the packs list, answer 58 presented as open, a
 
 **Mark.** `uncertain`. The maintainer may hold that a restore is not a write.
 
-### T14. OB-3c5, the commands as functions, and a backup a running host cannot reach
+### T14. OB-3c5, the commands as functions, and a backup a running host cannot reach (closed 2026-12-09)
+
+**Answered.** The commands stay functions and the dataset gains a backup operation, recorded as answer 74 of OB-KDR-008. To be built, not yet built.
 
 **Choice.** The operator's commands are functions in `Obrys.Application.Operations`, with no command-line project, and a backup of a running deployment takes the `ILog` the host opened.
 

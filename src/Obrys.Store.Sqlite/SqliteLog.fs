@@ -144,6 +144,98 @@ let private arrayOf (bytes: ReadOnlyMemory<byte>) : byte array =
         | _ -> bytes.ToArray()
     | _ -> bytes.ToArray()
 
+/// Checks the file is Obrys's log at this build's schema version.
+let internal checkLog (connection: SqliteConnection) : Result<unit, OpenFailure> =
+    try
+        let identifier = scalarText connection applicationId.Read
+
+        if identifier <> applicationId.Expected then
+            Error(NotALog(sprintf "its application identifier is %s, not Obrys's log's %s" identifier applicationId.Expected))
+        else
+            use command = command connection None Schema.SelectDataset
+            use reader = command.ExecuteReader()
+
+            if not (reader.Read()) then
+                Error(NotALog "it has no dataset row")
+            elif reader.IsDBNull 0 || reader.GetString 0 <> Schema.Application then
+                Error(NotALog "its dataset row does not name Obrys's log")
+            elif reader.GetInt64 1 <> Schema.Version then
+                Error(SchemaVersion(reader.GetInt64 1, Schema.Version))
+            else
+                Ok()
+    with :? SqliteException as e ->
+        Error(OpenFault e.Message)
+
+/// The position a connection's log holds, after it is checked as Obrys's log.
+let internal capturedBy (connection: SqliteConnection) : Result<Captured, string> =
+    match checkLog connection with
+    | Error failure -> Error(sprintf "%A" failure)
+    | Ok() ->
+        match readEpoch connection None, readHead connection None with
+        | Ok epoch, Ok head -> Ok({ Epoch = epoch; Head = head }: Captured)
+        | Error failure, _
+        | _, Error failure -> Error(sprintf "%A" failure)
+
+// ---------------------------------------------------------------------------------------------- the files of the operator's commands
+
+/// The files SQLite keeps beside a database.
+let internal companions (path: string) : string list = [ path; path + "-wal"; path + "-shm"; path + "-journal" ]
+
+/// Why a path from configuration or from the operator is not one a command takes, if it is not. A path is used fully qualified as given, and never joined with another value.
+let internal pathRefusal (path: string) : string option =
+    if String.IsNullOrWhiteSpace path then Some "it is empty"
+    elif path.Contains '\000' then Some "it holds a NUL character"
+    elif not (Path.IsPathFullyQualified path) then Some(sprintf "it is not fully qualified: %s" path)
+    else None
+
+/// Why a path is refused as one of the other paths' files or their companions, if it is. Compared without case, so a file system that ignores case is covered.
+let internal sharedRefusal (path: string) (others: string list) : string option =
+    others
+    |> List.collect companions
+    |> List.tryFind (fun other -> String.Equals(Path.GetFullPath other, path, StringComparison.OrdinalIgnoreCase))
+    |> Option.map (sprintf "it is %s, a file the log or another path of the command uses")
+
+/// Deletes the files of a database a command made. A file it did not make is never deleted.
+let internal removeMade (path: string) : unit =
+    for file in companions path do
+        try
+            File.Delete file
+        with
+        | :? IOException
+        | :? UnauthorizedAccessException -> ()
+
+/// Why a command could not claim a path for a new file.
+type internal ClaimFailure =
+    /// A file is already at the path.
+    | Taken
+    /// The file system failed, for this reason.
+    | ClaimFault of reason: string
+
+/// Claims a path for a new file, refusing one that exists, with no gap between the check and the create.
+let internal claimPath (path: string) : Result<unit, ClaimFailure> =
+    let fault (e: exn) = Error(ClaimFault(sprintf "%s: %s" (e.GetType().Name) e.Message))
+
+    try
+        use _ = new FileStream(path, FileMode.CreateNew, FileAccess.Write)
+        Ok()
+    with
+    | :? IOException when File.Exists path -> Error Taken
+    | :? IOException as e -> fault e
+    | :? UnauthorizedAccessException as e -> fault e
+
+/// A connection to a file that holds no log of a deployment, a backup or a staging file, opened with no pool so disposal releases it.
+let internal plainConnection (path: string) (mode: SqliteOpenMode) : SqliteConnection =
+    let builder = SqliteConnectionStringBuilder()
+    builder.DataSource <- path
+    builder.Mode <- mode
+    builder.Cache <- SqliteCacheMode.Private
+    builder.Pooling <- false
+    new SqliteConnection(builder.ToString())
+
+/// The statement that puts a backup in rollback journal mode, so it is one file.
+[<Literal>]
+let private SetRollbackJournal = "PRAGMA journal_mode = DELETE"
+
 /// The log over one open connection.
 [<Sealed>]
 type internal SqliteLog(connection: SqliteConnection, caps: Caps) =
@@ -219,10 +311,41 @@ type internal SqliteLog(connection: SqliteConnection, caps: Caps) =
                         | _, Error(Malformed(field, reason)) -> malformed (sprintf "%s: %s" field reason)
                         | _ -> malformed "its content is not the log's")
 
-    member _.NativeVersion() : Result<string, LogFailure> = withConnection (fun connection -> Ok(scalarText connection Schema.SelectNativeVersion))
+    /// The backup (OB-3c5, item T14 of the review of 2026-12-08). Copies the log through SQLite's backup interface to a new file at the destination, on this connection and under the log's lock, so it takes the log between two appends and an append waits for it. The copy is put in rollback journal mode, checked as Obrys's log, and its position given. A file at the destination is refused and left as it was. A copy that fails is removed.
+    let backupTo (destination: string) : Result<Captured, BackupFailure> =
+        match pathRefusal destination with
+        | Some reason -> Error(DestinationRefused reason)
+        | None ->
+            let destination = Path.GetFullPath destination
 
-    /// Runs an operation on the connection under the log's lock, for the backup command (OB-3c5).
-    member internal _.Run(operation: SqliteConnection -> Result<'a, LogFailure>) : Result<'a, LogFailure> = withConnection operation
+            match withConnection (fun connection -> Ok connection.DataSource) with
+            | Error failure -> Error(BackupLogFailed failure)
+            | Ok source ->
+                match sharedRefusal destination [ source ] with
+                | Some reason -> Error(DestinationRefused reason)
+                | None ->
+                    match claimPath destination with
+                    | Error Taken -> Error(DestinationExists destination)
+                    | Error(ClaimFault reason) -> Error(BackupLogFailed(Fault reason))
+                    | Ok() ->
+                        let copied =
+                            withConnection (fun connection ->
+                                use target = plainConnection destination SqliteOpenMode.ReadWrite
+                                target.Open()
+                                connection.BackupDatabase target
+                                execute target None SetRollbackJournal
+
+                                match scalarText target "PRAGMA journal_mode" with
+                                | "delete" -> capturedBy target |> Result.mapError (fun reason -> Fault(sprintf "the copy is not a log: %s" reason))
+                                | other -> Error(Fault(sprintf "the copy's journal mode read back as %s, not delete" other)))
+
+                        match copied with
+                        | Ok position -> Ok position
+                        | Error failure ->
+                            removeMade destination
+                            Error(BackupLogFailed failure)
+
+    member _.NativeVersion() : Result<string, LogFailure> = withConnection (fun connection -> Ok(scalarText connection Schema.SelectNativeVersion))
 
     member _.Dispose() =
         lock gate (fun () ->
@@ -353,27 +476,8 @@ type internal SqliteLog(connection: SqliteConnection, caps: Caps) =
 
         member this.Dispose() = this.Dispose()
 
-/// Checks the file is Obrys's log at this build's schema version.
-let internal checkLog (connection: SqliteConnection) : Result<unit, OpenFailure> =
-    try
-        let identifier = scalarText connection applicationId.Read
-
-        if identifier <> applicationId.Expected then
-            Error(NotALog(sprintf "its application identifier is %s, not Obrys's log's %s" identifier applicationId.Expected))
-        else
-            use command = command connection None Schema.SelectDataset
-            use reader = command.ExecuteReader()
-
-            if not (reader.Read()) then
-                Error(NotALog "it has no dataset row")
-            elif reader.IsDBNull 0 || reader.GetString 0 <> Schema.Application then
-                Error(NotALog "its dataset row does not name Obrys's log")
-            elif reader.GetInt64 1 <> Schema.Version then
-                Error(SchemaVersion(reader.GetInt64 1, Schema.Version))
-            else
-                Ok()
-    with :? SqliteException as e ->
-        Error(OpenFault e.Message)
+    interface ILogBackup with
+        member _.Backup(destination) = backupTo destination
 
 /// Opens a log expecting the settings given to read back as they say. The tests give a setting a value it cannot read back as, to show the open refuses it.
 let internal openExpecting (wanted: Setting list) (options: Options) : Result<ILog, OpenFailure> =

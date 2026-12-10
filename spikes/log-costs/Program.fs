@@ -951,6 +951,51 @@ let publishRun (folder: string) (count: int) (batch: int) : unit =
            "publishMs", f1 publishing ]
          @ parts)
 
+/// An import of `count` triples of a shape into a graph of its own, by adoption or by stage, in batches, over a dataset of 10,000 quads, then its publish. Gives the heap the import added once its batches are applied and before its publish, and after its publish, each less the heap before it, and the time of the batches (TD-20).
+let importRun (folder: string) (shape: Shape) (count: int) (batch: int) (unit: string) : unit =
+    let path = Path.Combine(folder, sprintf "import-%s-%d.db" (shapeName shape) count)
+    fill path 10_000 (quadOf Shared) 500 |> ignore
+    let dataset = openAt path
+    let graph = ns + "graph/imported"
+    let send = if unit = "stage" then stage else adopt
+    let request: Imports.ImportRequest = { Graph = graph; QuadCount = Some(int64 count); Unit = Some Imports.StageThenPublish }
+    let before = heldHeap ()
+    let pausedBefore = GC.GetTotalPauseDuration()
+
+    let import, took =
+        timed (fun () ->
+            [ 0..batch .. count - 1 ]
+            |> List.fold
+                (fun (import: Imports.Import option) start ->
+                    let triples = [ for n in start .. min count (start + batch) - 1 -> (quadOf shape n).Triple ]
+                    let which = match import with | Some found -> Imports.Next found | None -> Imports.Begin(Imports.ImportSettings.Default, request, 1L <<< 40)
+                    let found, _ = send dataset (metadataAt (1_000_000L + int64 start)) which triples |> ok "a batch"
+                    Some found)
+                None)
+
+    let paused = (GC.GetTotalPauseDuration() - pausedBefore).TotalMilliseconds
+    let staged = heldHeap ()
+    let import = import |> Option.defaultWith (fun () -> failwith "check failed: no batch")
+    publish dataset (metadataAt 2_000_000L) import |> ok "the publish" |> ignore
+    let published = heldHeap ()
+    let workingSet, peakSet = processFigures ()
+    check (countQuads dataset = int64 (10_000 + count)) "readers see the imported graph whole"
+    (dataset :> IDisposable).Dispose()
+
+    result
+        "import"
+        [ "unit", unit
+          "shape", shapeName shape
+          "size", string count
+          "batchSize", string batch
+          "seconds", f3 (took / 1000.0)
+          "collectorPausedMs", f1 paused
+          "stagedMiB", f1 (mib (staged - before))
+          "stagedBytesPerQuad", f1 (float (staged - before) / float count)
+          "publishedBytesPerQuad", f1 (float (published - before) / float count)
+          "workingSetMiB", f1 (mib workingSet)
+          "peakWorkingSetMiB", f1 (mib peakSet) ]
+
 // ---------------------------------------------------------------------------------------------- running children and the plans of a run
 
 let self () : string * string list =
@@ -1108,6 +1153,27 @@ let allStartup (sizes: int list) (runs: int) (share: float) (bytesPerQuad: int64
     finally
         Directory.Delete(folder, true)
 
+/// Replay and an import of several batches at each shape and size, several times each, each in a process of its own (TD-20).
+let allSharing (sizes: int list) (shapes: Shape list) (runs: int) (batch: int) (share: float) (units: string list) : unit =
+    let folder = freshFolder ()
+
+    try
+        for shape in shapes do
+            for size in sizes do
+                let path = Path.Combine(folder, sprintf "sharing-%s-%d.db" (shapeName shape) size)
+
+                if fits (sprintf "sharing %s %d" (shapeName shape) size) (int64 size * 4_000L + 600L * 1048576L) share then
+                    child [] None [ "fill"; "--shape"; shapeName shape; "--size"; string size; "--path"; path ] |> ignore
+                    let found = [ for _ in 1..runs do yield! child [] None [ "startup"; "--path"; path; "--size"; string size; "--entries"; string ((size + 499) / 500) ] ]
+                    summary (sprintf "startup %s %d" (shapeName shape) size) found [ "seconds"; "bytesPerQuad"; "heapMiB"; "collectorPausedMs"; "peakWorkingSetMiB" ]
+                    File.Delete path
+
+                    for unit in units do
+                        let found = [ for _ in 1..runs do yield! child [] None [ "import"; "--shape"; shapeName shape; "--size"; string size; "--batch"; string batch; "--unit"; unit ] ]
+                        summary (sprintf "import %s %s %d" unit (shapeName shape) size) found [ "seconds"; "stagedBytesPerQuad"; "publishedBytesPerQuad"; "collectorPausedMs"; "peakWorkingSetMiB" ]
+    finally
+        Directory.Delete(folder, true)
+
 /// The collector's modes, at each size and core count, several times each.
 let allGc (sizes: int list) (cores: int list) (runs: int) (seconds: int) (share: float) (only: string list) : unit =
     let folder = freshFolder ()
@@ -1219,6 +1285,21 @@ let main (argv: string array) : int =
             publishRun folder (size ()) (value "--batch" args |> Option.map int |> Option.defaultValue 15_000)
         finally
             Directory.Delete(folder, true)
+    | "import" :: _ ->
+        let folder = freshFolder ()
+
+        try
+            importRun folder (shapeOf (value "--shape" args |> Option.defaultValue "shared")) (size ()) (value "--batch" args |> Option.map int |> Option.defaultValue 15_000) (value "--unit" args |> Option.defaultValue "adopt")
+        finally
+            Directory.Delete(folder, true)
+    | "all-sharing" :: _ ->
+        allSharing
+            (value "--sizes" args |> Option.map intList |> Option.defaultValue [ 100_000; 1_000_000 ])
+            (value "--shapes" args |> Option.map (fun text -> text.Split ',' |> Array.map shapeOf |> List.ofArray) |> Option.defaultValue [ Shared; Unique ])
+            runs
+            (value "--batch" args |> Option.map int |> Option.defaultValue 15_000)
+            share
+            (value "--units" args |> Option.map (fun text -> text.Split ',' |> List.ofArray) |> Option.defaultValue [ "adopt" ])
     | "all-memory" :: _ -> allMemory (size ()) runs share
     | "all-startup" :: _ ->
         allStartup
@@ -1240,7 +1321,7 @@ let main (argv: string array) : int =
             runs
             (value "--batch" args |> Option.map int |> Option.defaultValue 15_000)
             share
-    | _ -> failwith "usage: units | fill | fill-work | memory | startup | census | breakdown | live | work | publish | all-memory | all-startup | all-gc | all-publish, with --size, --path, --shape, --load, --runs, --share and the rest named in the README"
+    | _ -> failwith "usage: units | fill | fill-work | memory | startup | census | breakdown | live | work | publish | import | all-memory | all-startup | all-gc | all-publish | all-sharing, with --size, --path, --shape, --load, --runs, --share and the rest named in the README"
 
     printfn "DONE in %.0f s" total.Elapsed.TotalSeconds
     0

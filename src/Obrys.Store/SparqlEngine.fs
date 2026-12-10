@@ -96,9 +96,54 @@ type internal LiveView() =
     override _.Dispose() = ()
     override _.GetEnumerator() = (entries.Values |> Seq.toList :> seq<IGraph>).GetEnumerator()
 
+/// Whether a dataset with a log makes one node of the engine for each distinct term it writes, or a node for each term of each quad. Every dataset the store opens shares them. A test opens one that does not, to show that sharing changes nothing a reader or the log sees (TD-20).
+type internal Sharing =
+    | Shared
+    | Unshared
+
+/// One node of the engine for each distinct term made through it (TD-20), so the quads of one replay, one import or one change that name a term hold one node and not one each. The engine's nodes hold no graph and nothing but their value, and compare and hash by value, so a triple over a shared node is held, found and removed as one over a node of its own (the tests named `ENGINE ASSUMPTION (TD-20)`). A term is its own key, compared as written, so a literal's lexical form, language and datatype are all in it and no two terms the store tells apart share a node. A table is used only by the thread holding the dataset's writer mutex, or by replay before anyone else holds the store, and never by a reader. It is dropped with the replay, the entry or the import that made it, so it never outlives the work it serves. Mutable, as a table at the boundary with the engine.
+[<Sealed>]
+type internal NodeTable(sharing: Sharing, make: Term -> INode) =
+    let nodes = Collections.Generic.Dictionary<Term, INode>()
+    let names = Collections.Generic.Dictionary<string, IRefNode>(StringComparer.Ordinal)
+
+    /// The node of a term, the one made before for an equal term, or a new one kept for the next.
+    member _.Node(term: Term) : INode =
+        match sharing with
+        | Unshared -> make term
+        | Shared ->
+            match nodes.TryGetValue term with
+            | true, found -> found
+            | _ ->
+                let made = make term
+                nodes[term] <- made
+                made
+
+    /// The node of a term for a lookup or a removal, the one made before where there is one, or a new one not kept, so a removal never grows the table.
+    member _.Find(term: Term) : INode =
+        match sharing, nodes.TryGetValue term with
+        | Shared, (true, found) -> found
+        | _ -> make term
+
+    /// The node naming a graph, one for each name.
+    member _.Graph(name: string) : IRefNode =
+        match sharing with
+        | Unshared -> UriNode(Uri name) :> IRefNode
+        | Shared ->
+            match names.TryGetValue name with
+            | true, found -> found
+            | _ ->
+                let made = UriNode(Uri name) :> IRefNode
+                names[name] <- made
+                made
+
 /// The log behind a dataset, and the state of its writes. Each mutable member is written only with the dataset's writer mutex held, and `Head`, `Control` and the view's entries only with the write lock held as well, so a reader reads them under the read lock.
 [<Sealed>]
-type internal Backing(log: ILog, epoch: Epoch, head: Position option, stamp: Stamp option) =
+type internal Backing(log: ILog, epoch: Epoch, head: Position option, stamp: Stamp option, sharing: Sharing) =
+    /// Whether the dataset shares its nodes.
+    member _.Sharing = sharing
+    /// The table of nodes of each import of stage then publish open since the dataset was opened, under its staged name, held across its batches and dropped at its publish (TD-20). Touched only with the writer mutex held.
+    member val Tables = Collections.Generic.Dictionary<string, NodeTable>(StringComparer.Ordinal)
     /// What the control graph says, read again after every apply.
     member val Control = Imports.emptyControl with get, set
     /// The graphs readers see.
@@ -814,6 +859,8 @@ type DatasetFailure =
     | LogFault of reason: string
     /// An import's operation was refused, for this reason. Nothing changed.
     | ImportRefused of ImportRefusal
+    /// A backup gave no copy, for this reason, and nothing it made is left at the destination.
+    | BackupFailed of BackupFailure
 
 /// Why a dataset could not be opened from its log.
 type OpenFailure =
@@ -840,31 +887,43 @@ let private logNode (term: Term) : INode =
 
 let private graphNode (quad: Canonical.LogQuad) : IRefNode = UriNode(Uri quad.Graph.Text) :> IRefNode
 
-let private engineTriple (quad: Canonical.LogQuad) : VDS.RDF.Triple =
+/// The engine's triple of a log's quad, each node made by the function given.
+let private tripleOf (node: Term -> INode) (quad: Canonical.LogQuad) : VDS.RDF.Triple =
     let triple = (Canonical.toQuad quad).Triple
-    VDS.RDF.Triple(logNode triple.Subject, logNode triple.Predicate, logNode triple.Object)
+    VDS.RDF.Triple(node triple.Subject, node triple.Predicate, node triple.Object)
+
+/// The engine's triple of a log's quad over nodes of its own, for a lookup.
+let private engineTriple (quad: Canonical.LogQuad) : VDS.RDF.Triple = tripleOf logNode quad
+
+/// A table of nodes for a dataset sharing as given.
+let private tableFor (sharing: Sharing) : NodeTable = NodeTable(sharing, logNode)
+
+/// Whether a store holds a quad of a log, its nodes found through a table, under a lock the caller holds or before anyone else holds the store.
+let private holdsThrough (table: NodeTable) (store: TripleStore) (quad: Canonical.LogQuad) : bool =
+    let name = table.Graph quad.Graph.Text
+    store.HasGraph name && store[name].ContainsTriple(tripleOf table.Find quad)
 
 /// Whether a store holds a quad of a log, under a lock the caller holds or before anyone else holds the store.
 let private holds (store: TripleStore) (quad: Canonical.LogQuad) : bool =
     let name = graphNode quad
     store.HasGraph name && store[name].ContainsTriple(engineTriple quad)
 
-/// Takes quads that obey the rules out of the store and puts others in, under a lock the caller holds or before anyone else holds the store.
-let private applyQuads (store: TripleStore) (removed: Canonical.LogQuad seq) (added: Canonical.LogQuad seq) : unit =
+/// Takes quads that obey the rules out of the store and puts others in, the nodes of what is put in made through the table, under a lock the caller holds or before anyone else holds the store.
+let private applyQuads (store: TripleStore) (table: NodeTable) (removed: Canonical.LogQuad seq) (added: Canonical.LogQuad seq) : unit =
     for quad in removed do
-        store[graphNode quad].Retract(engineTriple quad) |> ignore
+        store[table.Graph quad.Graph.Text].Retract(tripleOf table.Find quad) |> ignore
 
     for quad in added do
-        let name = graphNode quad
+        let name = table.Graph quad.Graph.Text
 
         if not (store.HasGraph name) then
             store.Add(new Graph(name)) |> ignore
 
-        store[name].Assert(engineTriple quad) |> ignore
+        store[name].Assert(tripleOf table.Node quad) |> ignore
 
 /// Applies a patch that obeys the rules against the store, its removed quads taken out and its added ones put in, under a lock the caller holds or before anyone else holds the store.
-let private applyTo (store: TripleStore) (engine: InMemoryDataset) (patch: Patch.Patch) : unit =
-    applyQuads store patch.Removed patch.Added
+let private applyTo (store: TripleStore) (engine: InMemoryDataset) (table: NodeTable) (patch: Patch.Patch) : unit =
+    applyQuads store table patch.Removed patch.Added
     engine.Flush()
 
 /// The quads of a graph of the engine as the log's quads, under the name given, or why one is not.
@@ -924,10 +983,11 @@ type internal Rebuilt =
       RebuiltStamp: Stamp option
       RebuiltEpoch: Epoch }
 
-/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical in format 1 or 2 with every field in its form and its pack digest and profile well formed and not compared with the ones in force (answer 65), its stamp after the one before, its format not below the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, the authority it records the one its patch gives, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed.
-let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
+/// Replays a log into a new store, every entry from the first, through the log's cursor so the log is never held whole (PRI-57). Each entry is checked again before it is applied, as input like any other (PRI-75): its sequence the next with no gap, its epoch not after the log's, its metadata canonical in format 1 or 2 with every field in its form and its pack digest and profile well formed and not compared with the ones in force (answer 65), its stamp after the one before, its format not below the one before, its compressed size and its text within their caps, its digest, its text canonical with every term accepted, the authority it records the one its patch gives, and its patch obeying the rules against the state so far. The first entry that fails stops the replay, named by its sequence (answer 55). The log is not disposed. One table of nodes serves the whole replay and is dropped with it (TD-20).
+let internal rebuildWith (sharing: Sharing) (log: ILog) : Result<Rebuilt, OpenFailure> =
     let store = new TripleStore()
     let engine = new InMemoryDataset(store, false)
+    let table = tableFor sharing
 
     let damaged (sequence: int64) (reason: string) = Error(Damaged(sequence, reason))
 
@@ -966,10 +1026,10 @@ let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
                             match Patch.unseal log.Caps row.Entry.Patch row.Entry.Digest with
                             | Error refusal -> damaged sequence (Patch.describeUnseal refusal)
                             | Ok patch ->
-                                match Commit.agrees recorded patch |> Result.bind (fun () -> Patch.checkAgainst (holds store) patch |> Result.mapError Patch.describe) with
+                                match Commit.agrees recorded patch |> Result.bind (fun () -> Patch.checkAgainst (holdsThrough table store) patch |> Result.mapError Patch.describe) with
                                 | Error reason -> damaged sequence reason
                                 | Ok() ->
-                                    applyTo store engine patch
+                                    applyTo store engine table patch
                                     fold (Some row.Position) (Some recorded.Stamp) (Commit.formatNumber recorded.Form)
 
             fold None None 1
@@ -983,6 +1043,9 @@ let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> =
                     else
                         Ok { RebuiltStore = store; RebuiltEngine = engine; RebuiltHead = head; RebuiltStamp = stamp; RebuiltEpoch = epoch }))))
 
+/// Replays a log, sharing nodes as every dataset the store opens does.
+let internal rebuild (log: ILog) : Result<Rebuilt, OpenFailure> = rebuildWith Shared log
+
 /// A dataset with no log holding what a replay rebuilt, for the tests that compare a live dataset with a replay of its log.
 let internal ofRebuilt (rebuilt: Rebuilt) : Dataset =
     let dataset = Dataset.Create()
@@ -994,15 +1057,15 @@ let internal ofRebuilt (rebuilt: Rebuilt) : Dataset =
     dataset.Engine.Flush()
     dataset
 
-/// Opens a dataset from its log, replaying every entry with every check, and gives it, or why it was not opened. The dataset owns the log from here, and disposing it closes the log. A log that is refused is disposed. Outside development the log is refused while no LATTICE release is pinned (OB-KDR-008, answer 47).
-let openDataset (log: ILog) (environment: HostEnvironment) : Result<Dataset, OpenFailure> =
+/// `openDataset` sharing nodes as given, for the test that shows sharing changes nothing (TD-20).
+let internal openDatasetWith (sharing: Sharing) (log: ILog) (environment: HostEnvironment) : Result<Dataset, OpenFailure> =
     let opened =
         match environment with
         | OutsideDevelopment -> Error PackNotPinned
         | Development ->
-            rebuild log
+            rebuildWith sharing log
             |> Result.bind (fun rebuilt ->
-                let backing = Backing(log, rebuilt.RebuiltEpoch, rebuilt.RebuiltHead, rebuilt.RebuiltStamp)
+                let backing = Backing(log, rebuilt.RebuiltEpoch, rebuilt.RebuiltHead, rebuilt.RebuiltStamp, sharing)
 
                 match refresh rebuilt.RebuiltStore backing with
                 | Ok() -> Ok(Dataset.WithLog(rebuilt.RebuiltStore, backing))
@@ -1015,18 +1078,47 @@ let openDataset (log: ILog) (environment: HostEnvironment) : Result<Dataset, Ope
 
     opened
 
+/// Opens a dataset from its log, replaying every entry with every check, and gives it, or why it was not opened. The dataset owns the log from here, and disposing it closes the log. A log that is refused is disposed. Outside development the log is refused while no LATTICE release is pinned (OB-KDR-008, answer 47). The dataset makes one node for each distinct term of its replay, of each import of stage then publish and of each other entry (TD-20).
+let openDataset (log: ILog) (environment: HostEnvironment) : Result<Dataset, OpenFailure> = openDatasetWith Shared log environment
+
 /// The position of the last entry readers see, read under the read lock, none for a dataset with no log or an empty one (answer 26).
 let position (dataset: Dataset) : Result<Position option, DatasetFailure> =
     read dataset (fun () -> dataset.Backing |> Option.bind (fun backing -> backing.Head))
     |> Option.map Ok
     |> Option.defaultValue (Error Closed)
 
+/// Backs up the dataset's log to a new file at the destination while the dataset runs, and gives the position the copy holds (OB-KDR-008, answer 53, item T14 of the review of 2026-12-08). The dataset takes none of its own locks for the copy, only the read lock for a moment to see it is open, so readers and writers go on beside it. The log copies itself under its own lock (`ILogBackup`), so an append waits for the copy as it waits for any other call of the log, and the copy holds one position of the log. That position may be one entry past what readers see, where an append has committed and its apply has not. Refused as a value for a dataset with no log, a disposed one, one disposed during the copy, and one whose log cannot copy itself.
+let backup (dataset: Dataset) (destination: string) : Result<Captured, DatasetFailure> =
+    let isOpen () = read dataset ignore |> Option.isSome
+
+    match dataset.Backing with
+    | None -> Error NotBackedByLog
+    | Some _ when not (isOpen ()) -> Error Closed
+    | Some backing ->
+        match backing.Log with
+        | :? ILogBackup as copier ->
+            match copier.Backup destination with
+            | Ok captured -> Ok captured
+            // The log refuses once the dataset disposed it, which the dataset reports as its own refusal.
+            | Error(BackupLogFailed LogFailure.Closed) when not (isOpen ()) -> Error Closed
+            | Error failure -> Error(BackupFailed failure)
+        | _ -> Error(BackupFailed BackupUnsupported)
+
 // ---------------------------------------------------------------------------------------------- the write path
 
-/// Where an entry's quads go in memory. Every quad goes to the dataset's store but those of a graph being built apart, and an adoption's publish adds that graph to the store by reference before its patch is applied.
-type private Placement = { Apart: string option; Adopting: string option }
+/// Which table of nodes an entry's added quads are made through (TD-20).
+type private NodeScope =
+    /// A table of the entry's own, dropped after it.
+    | ForEntry
+    /// The table of the import of stage then publish with this staged name, held across its batches.
+    | ForImport of staged: string
+    /// The publish of the import with this staged name, after which its table is dropped.
+    | EndsImport of staged: string
 
-let private inStore: Placement = { Apart = None; Adopting = None }
+/// Where an entry's quads go in memory, and the table their nodes are made through. Every quad goes to the dataset's store but those of a graph being built apart, and an adoption's publish adds that graph to the store by reference before its patch is applied.
+type private Placement = { Apart: string option; Adopting: string option; Nodes: NodeScope }
+
+let private inStore: Placement = { Apart = None; Adopting = None; Nodes = ForEntry }
 
 /// A test's view into imports on one dataset, registered by a test and by no other code (answer 59 and 60). It records and never changes a result (STD-1).
 type internal ImportSeam =
@@ -1062,6 +1154,19 @@ let private holdsAny (dataset: Dataset) (backing: Backing) (quad: Canonical.LogQ
 let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch) (placement: Placement) (position: Position) : Result<unit, string> =
     let apart (quad: Canonical.LogQuad) = placement.Apart = Some quad.Graph.Text
 
+    // The writer mutex is held, so the import's table is touched by this thread alone.
+    let table =
+        match placement.Nodes with
+        | ForImport staged ->
+            match backing.Tables.TryGetValue staged with
+            | true, found -> found
+            | _ ->
+                let made = tableFor backing.Sharing
+                backing.Tables[staged] <- made
+                made
+        | ForEntry
+        | EndsImport _ -> tableFor backing.Sharing
+
     try
 #if OBRYS_FAULT_INJECTION
         match applySeams.TryGetValue dataset with
@@ -1078,12 +1183,12 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
                 | true, found -> found
                 | _ ->
                     // Built under its staged name from the start, since a graph's name is fixed when it is built.
-                    let made = new Graph(UriNode(Uri name)) :> IGraph
+                    let made = new Graph(table.Graph name) :> IGraph
                     backing.Apart[name] <- made
                     made
 
             for quad in patch.Removed |> List.filter apart do
-                graph.Retract(engineTriple quad) |> ignore
+                graph.Retract(tripleOf table.Find quad) |> ignore
 
             let added = patch.Added |> List.filter apart
 
@@ -1097,7 +1202,7 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
 #endif
 
             for quad in added do
-                graph.Assert(engineTriple quad) |> ignore
+                graph.Assert(tripleOf table.Node quad) |> ignore
         | None -> ()
 
         write dataset (fun () ->
@@ -1114,12 +1219,17 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
                 | _ -> ()
             | None -> ()
 
-            applyQuads dataset.Store (patch.Removed |> List.filter (apart >> not)) (patch.Added |> List.filter (apart >> not))
+            applyQuads dataset.Store table (patch.Removed |> List.filter (apart >> not)) (patch.Added |> List.filter (apart >> not))
             dataset.Engine.Flush()
 
             match refresh dataset.Store backing with
             | Ok() -> ()
             | Error reason -> invalidOp reason
+
+            match placement.Nodes with
+            | EndsImport staged -> backing.Tables.Remove staged |> ignore
+            | ForEntry
+            | ForImport _ -> ()
 
             backing.Head <- Some position)
         |> function
@@ -1273,7 +1383,8 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
                                       Imports.digestQuad staged (Imports.addToDigest Imports.emptyDigest quads) ]
 
                                 patchOf (quads @ recorded) []
-                                |> Result.map (fun patch -> patch, { inStore with Apart = (if adopting then Some staged.Text else None) }, Import(Staged(logical, staged))))))
+                                |> Result.map (fun patch ->
+                                    patch, { inStore with Apart = (if adopting then Some staged.Text else None); Nodes = ForImport staged.Text }, Import(Staged(logical, staged))))))
             |> Result.map (fun (position, import) -> import, position)
     | Next import ->
         match import.Held with
@@ -1292,7 +1403,7 @@ let private staging (adopting: bool) (kind: string) (dataset: Dataset) (metadata
 
                         patchOf added [ Imports.countQuad staged count; Imports.digestQuad staged digest ]
                         // A batch goes where the staged graph is, built apart for an adoption until a reopen, whose replay puts it in the store.
-                        |> Result.map (fun patch -> patch, { inStore with Apart = (if backing.Apart.ContainsKey staged.Text then Some staged.Text else None) }, import))
+                        |> Result.map (fun patch -> patch, { inStore with Apart = (if backing.Apart.ContainsKey staged.Text then Some staged.Text else None); Nodes = ForImport staged.Text }, import))
                 | _ -> refuse (NotOpen logical.Text))
             |> Result.map (fun (position, import) -> import, position)
 
@@ -1351,7 +1462,7 @@ let internal publishOfKind (kind: string) (dataset: Dataset) (metadata: CommitMe
                             let removed = [ Imports.stagedForQuad staged logical; Imports.countQuad staged count; Imports.digestQuad staged digest ] @ stated @ unmapped
 
                             patchOf (Imports.liveAsQuad logical staged :: retiring) removed
-                            |> Result.map (fun patch -> patch, { inStore with Adopting = (if isApart then Some staged.Text else None) }, ())
+                            |> Result.map (fun patch -> patch, { inStore with Adopting = (if isApart then Some staged.Text else None); Nodes = EndsImport staged.Text }, ())
             | _ -> refuse (NotOpen logical.Text))
         |> Result.map fst
 
@@ -1556,6 +1667,132 @@ let internal engineKeepsGraph () : bool * bool * bool =
         | _ -> false
 
     same, seen, queried
+
+/// What sharing one node among many triples and graphs rests on, each named with whether the engine gives it (TD-20). Nothing in the engine states these, so a test of ours pins them: a node shared by triples of two graphs equals and hashes as a node of its own, the engine keeps the node object it is given, an equal node finds each triple, a query and an update see each graph's triple, removing a triple from one graph leaves the others, nothing the engine does changes a node, and a node's fields hold its value alone and no graph.
+let internal engineSharesNodes () : (string * bool) list =
+    let ns = "https://example.org/obrys/td-20/"
+    let iri (text: string) = UriNode(Uri(ns + text)) :> INode
+    let subject, predicate, other = iri "s", iri "p", iri "o"
+    let tagged = LiteralNode("chat", "en", false) :> INode
+    let typed = LiteralNode("1", Uri "http://www.w3.org/2001/XMLSchema#integer", false) :> INode
+    let shared = [ subject; predicate; other; tagged; typed ]
+
+    // A node equal to one given, made anew.
+    let fresh (node: INode) : INode =
+        match node with
+        | :? IUriNode as found -> UriNode(Uri found.Uri.OriginalString) :> INode
+        | :? ILiteralNode as found when found.Language <> "" -> LiteralNode(found.Value, found.Language, false) :> INode
+        | :? ILiteralNode as found -> LiteralNode(found.Value, found.DataType, false) :> INode
+        | found -> found
+
+    let freshTriple (triple: VDS.RDF.Triple) = VDS.RDF.Triple(fresh triple.Subject, fresh triple.Predicate, fresh triple.Object)
+    let state () = shared |> List.map (fun node -> node.GetHashCode(), node.ToString(), node.NodeType)
+    let before = state ()
+    let store = new TripleStore()
+    let a, b = new Graph(UriNode(Uri(ns + "a"))) :> IGraph, new Graph(UriNode(Uri(ns + "b"))) :> IGraph
+    store.Add(a, false) |> ignore
+    store.Add(b, false) |> ignore
+    let first = VDS.RDF.Triple(subject, predicate, tagged)
+    let second = VDS.RDF.Triple(subject, predicate, typed)
+    let third = VDS.RDF.Triple(subject, predicate, other)
+    a.Assert [ first; second; third ] |> ignore
+    b.Assert [ first; second ] |> ignore
+
+    let rows (text: string) : int =
+        use processor = new LeviathanQueryProcessor(new InMemoryDataset(store, false))
+
+        match processor.ProcessQuery(SparqlQueryParser(syntax).ParseFromString text) with
+        | :? SparqlResultSet as set -> set.Count
+        | _ -> -1
+
+    let every = "SELECT ?g ?s ?p ?o WHERE { GRAPH ?g { ?s ?p ?o } }"
+
+    let equalAsOwn =
+        shared |> List.forall (fun node -> node.Equals(fresh node) && node.GetHashCode() = (fresh node).GetHashCode())
+        && [ first; second; third ] |> List.forall (fun triple -> triple.Equals(freshTriple triple) && triple.GetHashCode() = (freshTriple triple).GetHashCode())
+
+    let kept =
+        [ a; b ]
+        |> List.forall (fun graph ->
+            let found = graph.GetTriplesWithSubject(fresh subject) |> Seq.toList
+            not (List.isEmpty found) && found |> List.forall (fun triple -> Object.ReferenceEquals(triple.Subject, subject) && Object.ReferenceEquals(triple.Predicate, predicate)))
+
+    let found = [ first; second ] |> List.forall (fun triple -> a.ContainsTriple(freshTriple triple) && b.ContainsTriple(freshTriple triple)) && a.ContainsTriple(freshTriple third)
+    let queried = rows every = 5 && rows "SELECT ?g WHERE { GRAPH ?g { ?s ?p \"chat\"@en } }" = 2
+    a.Retract(freshTriple first) |> ignore
+    let removedOne = not (a.ContainsTriple first) && a.ContainsTriple second && a.ContainsTriple third && b.ContainsTriple first && b.ContainsTriple second && rows every = 4
+
+    let updated =
+        let text = sprintf "DELETE DATA { GRAPH <%sb> { <%ss> <%sp> \"1\"^^<http://www.w3.org/2001/XMLSchema#integer> } }" ns ns ns
+        let engine = new InMemoryDataset(store, false)
+        LeviathanUpdateProcessor(engine).ProcessCommandSet(SparqlUpdateParser().ParseFromString text)
+        engine.Flush()
+        not (b.ContainsTriple second) && a.ContainsTriple second && b.ContainsTriple first && rows every = 3
+
+    let unchanged =
+        state () = before
+        && (subject :?> IUriNode).Uri.OriginalString = ns + "s"
+        && (tagged :?> ILiteralNode).Language = "en"
+        && (typed :?> ILiteralNode).DataType.AbsoluteUri = "http://www.w3.org/2001/XMLSchema#integer"
+
+    // Every field of the node types, theirs and their bases', holds a value and nothing that could reach a graph.
+    let valueOnly =
+        let allowed = set [ typeof<NodeType>.FullName; typeof<Uri>.FullName; typeof<string>.FullName; typeof<int>.FullName; typeof<bool>.FullName ]
+
+        let rec fields (kind: Type | null) : Reflection.FieldInfo list =
+            match kind with
+            | null -> []
+            | found ->
+                List.ofArray (found.GetFields(Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic ||| Reflection.BindingFlags.DeclaredOnly))
+                @ fields found.BaseType
+
+        [ typeof<UriNode>; typeof<LiteralNode> ] |> List.forall (fun kind -> fields kind |> List.forall (fun field -> allowed.Contains field.FieldType.FullName))
+
+    [ "a shared node and a triple over it equal and hash as ones made anew", equalAsOwn
+      "the engine keeps the node object it is given", kept
+      "an equal node finds the triple in each graph", found
+      "a query sees the triple in each graph", queried
+      "removing a triple from one graph leaves it in the other and leaves the graph's other triples", removedOne
+      "an update removing a triple from one graph leaves it in the other", updated
+      "nothing the engine did changed a node", unchanged
+      "a node's fields hold its value and no graph", valueOnly ]
+
+/// The node objects the triples of a dataset with a log hold, in its store and its graphs built apart, under the read lock with the writer mutex held.
+let private heldNodes (dataset: Dataset) : INode list =
+    lock dataset.Writer (fun () ->
+        read dataset (fun () ->
+            let apart = dataset.Backing |> Option.map (fun backing -> List.ofSeq backing.Apart.Values) |> Option.defaultValue []
+            (List.ofSeq dataset.Store.Graphs @ apart) |> Seq.collect (fun graph -> graph.Triples) |> Seq.collect (fun triple -> triple.Nodes) |> Seq.toList)
+        |> Option.defaultValue [])
+
+/// Nodes compared as objects and not by value. A function and not a value, so no static field outside this module names a node.
+let private byReference () =
+    { new Collections.Generic.IEqualityComparer<INode> with
+        member _.Equals(first, second) = Object.ReferenceEquals(first, second)
+        member _.GetHashCode(node) = Runtime.CompilerServices.RuntimeHelpers.GetHashCode node }
+
+/// The node objects a dataset's triples hold, counted by reference, and the distinct terms they name, counted by value (TD-20). The two are equal where each term has one node. For the tests.
+let internal nodeCounts (dataset: Dataset) : int * int =
+    let nodes = heldNodes dataset
+    Collections.Generic.HashSet<INode>(nodes, byReference ()).Count, Collections.Generic.HashSet<INode>(nodes).Count
+
+/// The node objects the triples of two datasets both hold, counted by reference, which is none unless a table of nodes is shared between them. For the tests.
+let internal nodesInCommon (first: Dataset) (second: Dataset) : int =
+    let held = Collections.Generic.HashSet<INode>(heldNodes first, byReference ())
+    let both = Collections.Generic.HashSet<INode>(byReference ())
+
+    for node in heldNodes second do
+        if held.Contains node then
+            both.Add node |> ignore
+
+    both.Count
+
+/// The tables of nodes a dataset holds for its open imports, for the tests (TD-20).
+let internal importTables (dataset: Dataset) : int =
+    match dataset.Backing with
+    | Some backing -> lock dataset.Writer (fun () -> backing.Tables.Count)
+    | None -> 0
+
 /// The caps of the dataset's log, none for a dataset with no log.
 let internal logCaps (dataset: Dataset) : Caps option = dataset.Backing |> Option.map (fun backing -> backing.Log.Caps)
 

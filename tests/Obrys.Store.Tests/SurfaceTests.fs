@@ -109,6 +109,13 @@ let private ownerAllowed: Set<string> =
         "Obrys.Store.SparqlEngine+LiveView.get_Named"
         "Obrys.Store.SparqlEngine+LiveView.keyOf"
         "Obrys.Store.SparqlEngine+LiveView.nameOf"
+        "Obrys.Store.SparqlEngine+NodeTable..ctor"
+        "Obrys.Store.SparqlEngine+NodeTable.Find"
+        "Obrys.Store.SparqlEngine+NodeTable.Graph"
+        "Obrys.Store.SparqlEngine+NodeTable.Node"
+        "Obrys.Store.SparqlEngine+NodeTable.make"
+        "Obrys.Store.SparqlEngine+NodeTable.names"
+        "Obrys.Store.SparqlEngine+NodeTable.nodes"
         "Obrys.Store.SparqlEngine+Rebuilt..ctor"
         "Obrys.Store.SparqlEngine+Rebuilt.RebuiltEngine"
         "Obrys.Store.SparqlEngine+Rebuilt.RebuiltEngine@"
@@ -118,6 +125,7 @@ let private ownerAllowed: Set<string> =
         "Obrys.Store.SparqlEngine+Rebuilt.get_RebuiltStore"
         "Obrys.Store.SparqlEngine.applyQuads"
         "Obrys.Store.SparqlEngine.applyTo"
+        "Obrys.Store.SparqlEngine.byReference"
         "Obrys.Store.SparqlEngine.commit"
         "Obrys.Store.SparqlEngine.controlFrom"
         "Obrys.Store.SparqlEngine.countIn"
@@ -129,8 +137,10 @@ let private ownerAllowed: Set<string> =
         "Obrys.Store.SparqlEngine.graphNode"
         "Obrys.Store.SparqlEngine.graphs"
         "Obrys.Store.SparqlEngine.heldIn"
+        "Obrys.Store.SparqlEngine.heldNodes"
         "Obrys.Store.SparqlEngine.holdingWriter"
         "Obrys.Store.SparqlEngine.holds"
+        "Obrys.Store.SparqlEngine.holdsThrough"
         "Obrys.Store.SparqlEngine.logNode"
         "Obrys.Store.SparqlEngine.logQuadsOf"
         "Obrys.Store.SparqlEngine.merge"
@@ -149,6 +159,7 @@ let private ownerAllowed: Set<string> =
         "Obrys.Store.SparqlEngine.toRow"
         "Obrys.Store.SparqlEngine.toTerm"
         "Obrys.Store.SparqlEngine.toTriple"
+        "Obrys.Store.SparqlEngine.tripleOf"
         "Obrys.Store.SparqlEngine.visibleIn"
         "Obrys.Store.SparqlEngine.write" ]
 
@@ -399,6 +410,9 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine+Dataset.Create"
         "Obrys.Store.SparqlEngine+Dataset.ToString"
         "Obrys.Store.SparqlEngine+DatasetFailure"
+        "Obrys.Store.SparqlEngine+DatasetFailure+BackupFailed"
+        "Obrys.Store.SparqlEngine+DatasetFailure+BackupFailed.Item"
+        "Obrys.Store.SparqlEngine+DatasetFailure+BackupFailed.get_Item"
         "Obrys.Store.SparqlEngine+DatasetFailure+Faulted"
         "Obrys.Store.SparqlEngine+DatasetFailure+Faulted.get_reason"
         "Obrys.Store.SparqlEngine+DatasetFailure+Faulted.reason"
@@ -424,6 +438,7 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine+DatasetFailure+Stale.Item"
         "Obrys.Store.SparqlEngine+DatasetFailure+Stale.get_Item"
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags"
+        "Obrys.Store.SparqlEngine+DatasetFailure+Tags.BackupFailed"
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags.Closed"
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags.Faulted"
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags.ImportRefused"
@@ -434,12 +449,14 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags.NotBackedByLog"
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags.PatchRefused"
         "Obrys.Store.SparqlEngine+DatasetFailure+Tags.Stale"
+        "Obrys.Store.SparqlEngine+DatasetFailure.BackupFailed"
         "Obrys.Store.SparqlEngine+DatasetFailure.Closed"
         "Obrys.Store.SparqlEngine+DatasetFailure.CompareTo"
         "Obrys.Store.SparqlEngine+DatasetFailure.Equals"
         "Obrys.Store.SparqlEngine+DatasetFailure.Faulted"
         "Obrys.Store.SparqlEngine+DatasetFailure.GetHashCode"
         "Obrys.Store.SparqlEngine+DatasetFailure.ImportRefused"
+        "Obrys.Store.SparqlEngine+DatasetFailure.IsBackupFailed"
         "Obrys.Store.SparqlEngine+DatasetFailure.IsClosed"
         "Obrys.Store.SparqlEngine+DatasetFailure.IsFaulted"
         "Obrys.Store.SparqlEngine+DatasetFailure.IsImportRefused"
@@ -454,6 +471,7 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine+DatasetFailure.LogRefused"
         "Obrys.Store.SparqlEngine+DatasetFailure.LostRace"
         "Obrys.Store.SparqlEngine+DatasetFailure.MetadataRefused"
+        "Obrys.Store.SparqlEngine+DatasetFailure.NewBackupFailed"
         "Obrys.Store.SparqlEngine+DatasetFailure.NewFaulted"
         "Obrys.Store.SparqlEngine+DatasetFailure.NewImportRefused"
         "Obrys.Store.SparqlEngine+DatasetFailure.NewLogFault"
@@ -469,6 +487,7 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine+DatasetFailure.Tags"
         "Obrys.Store.SparqlEngine+DatasetFailure.ToString"
         "Obrys.Store.SparqlEngine+DatasetFailure.get_Closed"
+        "Obrys.Store.SparqlEngine+DatasetFailure.get_IsBackupFailed"
         "Obrys.Store.SparqlEngine+DatasetFailure.get_IsClosed"
         "Obrys.Store.SparqlEngine+DatasetFailure.get_IsFaulted"
         "Obrys.Store.SparqlEngine+DatasetFailure.get_IsImportRefused"
@@ -559,6 +578,7 @@ let private publicSurface: Set<string> =
         "Obrys.Store.SparqlEngine.OpenFailure"
         "Obrys.Store.SparqlEngine.PlanFailure"
         "Obrys.Store.SparqlEngine.adopt"
+        "Obrys.Store.SparqlEngine.backup"
         "Obrys.Store.SparqlEngine.batchInPlace"
         "Obrys.Store.SparqlEngine.change"
         "Obrys.Store.SparqlEngine.closeInPlace"
@@ -670,7 +690,9 @@ let private lines (names: Set<string>) : string = names |> Set.toList |> List.ma
 /// A method the compiler made for a closure or a continuation and named by its line, which moves with every edit. What it names is named by the function it was made for.
 let private numbered (name: string) : bool = System.Text.RegularExpressions.Regex.IsMatch(name, @"(@\d+|\$cont)")
 
-let private compilerMade (found: Type) : bool = found.Name.Contains "@" || found.Name.StartsWith "<"
+/// A type the compiler made, for a closure or a state machine, by its marker or by a name no source can write. No caller names one, so it is no part of a surface. A Debug build keeps closures a Release build inlines away.
+let private compilerMade (found: Type) : bool =
+    found.IsDefined(typeof<System.Runtime.CompilerServices.CompilerGeneratedAttribute>, false) || found.Name.Contains "@" || found.Name.StartsWith "<"
 
 /// The names the store's fault injectors are declared under (STD-2).
 let private injectorNames: string list = [ "ApplySeam"; "applySeams"; "FailNext"; "ImportFault"; "importFaults"; "DropNext" ]
@@ -692,7 +714,7 @@ let tests =
           <| fun () ->
               let found =
                   allTypes
-                  |> List.filter (fun t -> not (within owner t) && not (inParseLevel t))
+                  |> List.filter (fun t -> not (within owner t) && not (inParseLevel t) && not (compilerMade t))
                   |> List.collect (fun t -> reachable t)
                   |> List.filter (fun member' ->
                       let named = signature member'

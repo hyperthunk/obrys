@@ -18,15 +18,18 @@ open Obrys.Store.Tests.LogSupport
 
 let private config = { FsCheckConfig.defaultConfig with maxTest = 30 * Generators.scale; endSize = 20 }
 
+/// The operator's principal the commands name, an opaque identifier.
+let private operatorPrincipal = "operator-1"
+
 /// A log and its epoch record made by the create command, and the record's path.
 let private created (folder: TempFolder) (caps: Caps) : string * string =
     let path = folder.File "log.db"
     let recordPath = folder.File "log.epochs"
-    Restore.create { options path with Caps = caps } recordPath baseTime |> ok "create"
+    Restore.create { options path with Caps = caps } recordPath operatorPrincipal baseTime |> ok "create"
     path, recordPath
 
 let private restoreAt (path: string) (recordPath: string) (backupPath: string) =
-    Restore.restore (options path) recordPath backupPath baseTime
+    Restore.restore (options path) recordPath backupPath operatorPrincipal baseTime
 
 /// The quads of the pool, one for each index, so a change toggles quads by index.
 let private pooled (index: int) : LogQuad = logQuad (sprintf "s%d" index) (sprintf "v%d" index)
@@ -108,7 +111,7 @@ let tests =
               Restore.backup log backupPath |> ok "the backup" |> ignore
               change dataset (metadataAt 2L) [ quad "b" "1" ] [] |> ok "a change after the backup" |> ignore
 
-              let restored = Restore.restoreHolding Settings.Shared (options path) recordPath backupPath baseTime |> ok "the restore beside the dataset"
+              let restored = Restore.restoreHolding Settings.Shared (options path) recordPath backupPath operatorPrincipal baseTime |> ok "the restore beside the dataset"
               Expect.equal (restored.Epoch.Value, restored.BeganAt.Value) (2L, 2L) "The restore begins epoch 2 after the backup's head."
 
               match change dataset (metadataAt 3L) [ quad "c" "1" ] [] with
@@ -328,7 +331,7 @@ let tests =
               dispose dataset
 
               let small = folder.File "small.db"
-              Restore.create { options small with Caps = smallCaps } (folder.File "small.epochs") baseTime |> ok "create"
+              Restore.create { options small with Caps = smallCaps } (folder.File "small.epochs") operatorPrincipal baseTime |> ok "create"
               let smallDataset = openDataset (SqliteLog.openFile { options small with Caps = smallCaps } |> ok "open") Development |> ok "the dataset"
 
               match initialise smallDataset "obrys-0.1.0" "obrys-application" baseTime [ { one with Triple = { one.Triple with Object = Literal(String('x', 2_000), None, None) } } ] with
@@ -340,3 +343,115 @@ let tests =
               match initialise (Dataset.Create()) "obrys-0.1.0" "obrys-application" baseTime (content 1) with
               | Error(WriteFailed([], NotBackedByLog)) -> ()
               | other -> failtestf "A dataset with no log should be refused, and gave %A." other ]
+
+// ---------------------------------------------------------------------------------------------- a backup of a running dataset (T14)
+
+/// Changes applied before a backup, and changes a writer applies while it runs.
+let private duringArb: Arbitrary<int list list * int list list> =
+    let shrinkList (changes: int list list) = seq { for i in 0 .. List.length changes - 1 -> List.removeAt i changes }
+    let many = Gen.choose (0, 40) |> Gen.bind (fun count -> Gen.listOfLength count (Gen.choose (1, 3) |> Gen.bind (fun n -> Gen.listOfLength n (Gen.choose (0, 11)))))
+
+    Arb.fromGenShrink (
+        Gen.zip changesGen many,
+        fun (before, during) ->
+            seq {
+                for b in shrinkList before -> b, during
+                for d in shrinkList during -> before, d
+            }
+    )
+
+[<Tests>]
+let backupTests =
+    testList
+        "A backup of a running dataset"
+        [ testPropertyWithConfig { config with maxTest = 10 * Generators.scale } "a backup taken while a writer changes the dataset holds a position the log held, and restores to the state at that position, through every check of replay"
+          <| Prop.forAll duringArb (fun (before, during) ->
+              use folder = new TempFolder()
+              let path, recordPath = created folder Caps.Default
+              let backupPath = folder.File "running.db"
+              let dataset = openAt path
+              let state, millis = run dataset Set.empty 1L before
+              let head = SparqlEngine.position dataset |> ok "the position" |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
+
+              // The state after each position the writer commits, from the writer's thread alone, read once it has finished.
+              let states = Collections.Generic.Dictionary<int64, Set<LogQuad>>()
+              states[head] <- state
+
+              let writer =
+                  Threading.Tasks.Task.Run(fun () ->
+                      during
+                      |> List.fold
+                          (fun (state, millis) indices ->
+                              let added, removed = toggle state indices
+                              let position = change dataset (metadataAt millis) added removed |> ok "a change beside the backup"
+                              let next = applyModel state indices
+                              states[position.Sequence.Value] <- next
+                              next, millis + 1L)
+                          (state, millis)
+                      |> ignore)
+
+              let captured = backup dataset backupPath |> ok "the backup while the writer runs"
+              writer.Wait()
+              let last = SparqlEngine.position dataset |> ok "the last position" |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
+              dispose dataset
+
+              let at = captured.Head |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
+              let restored = restoreAt path recordPath backupPath |> ok "the restore of the running backup"
+              let reopened = openAt path
+              let shown = liveQuads reopened
+              let position = SparqlEngine.position reopened |> ok "the restored position" |> Option.map (fun p -> p.Sequence.Value) |> Option.defaultValue 0L
+              dispose reopened
+
+              captured.Epoch.Value = 1L
+              && at >= head
+              && at <= last
+              && states.ContainsKey at
+              && shown = states[at]
+              && position = at
+              && restored.BeganAt.Value = at + 1L)
+
+          testCase "a backup is refused as a value for a dataset with no log, a disposed one, one whose log cannot copy itself, and a destination it does not take"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, _ = created folder Caps.Default
+              Expect.equal (backup (Dataset.Create()) (folder.File "none.db")) (Error NotBackedByLog) "A dataset with no log."
+
+              let dataset = openAt path
+              change dataset (metadataAt 1L) [ quad "a" "1" ] [] |> ok "a change" |> ignore
+              let taken = folder.File "taken.db"
+              Expect.isOk (backup dataset taken) "The first backup."
+              Expect.equal (backup dataset taken) (Error(BackupFailed(DestinationExists taken))) "A file at the destination is refused and left."
+
+              match backup dataset "relative.db" with
+              | Error(BackupFailed(DestinationRefused reason)) -> Expect.stringContains reason "not fully qualified" "The reason names the path."
+              | other -> failtestf "A relative destination should be refused, and gave %A." other
+
+              match backup dataset path with
+              | Error(BackupFailed(DestinationRefused _)) -> ()
+              | other -> failtestf "The log's own file should be refused, and gave %A." other
+
+              dispose dataset
+              let late = folder.File "late.db"
+              Expect.equal (backup dataset late) (Error Closed) "A disposed dataset."
+              Expect.isFalse (IO.File.Exists late) "Nothing is made for a disposed dataset."
+
+              let wrapped = openDataset (new RacingLog(openLog path) :> ILog) Development |> ok "a dataset over a log that does not copy itself"
+              Expect.equal (backup wrapped (folder.File "wrapped.db")) (Error(BackupFailed BackupUnsupported)) "A log with no backup of its own."
+              dispose wrapped
+
+          testCase "a backup raced with the dataset's disposal gives the copy or Closed, and leaves no file when it gives Closed"
+          <| fun () ->
+              use folder = new TempFolder()
+              let path, _ = created folder Caps.Default
+
+              for round in 1..20 do
+                  let dataset = openAt path
+                  let destination = folder.File(sprintf "race-%d.db" round)
+                  let disposing = Threading.Tasks.Task.Run(fun () -> dispose dataset)
+
+                  match backup dataset destination with
+                  | Ok _ -> Expect.isTrue (IO.File.Exists destination) "A copy given is on disk."
+                  | Error Closed -> Expect.isFalse (IO.File.Exists destination) "No file is left when the dataset was disposed."
+                  | Error other -> failtestf "Round %d gave %A, where only the copy or Closed is expected." round other
+
+                  disposing.Wait() ]

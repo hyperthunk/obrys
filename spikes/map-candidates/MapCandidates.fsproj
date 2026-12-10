@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Off, since the library's source gives four nullness warnings under it (FS3261, in InternalTypes.fs, HamtImpl.fs and HashMap.fs), and its files are used unchanged. With it off the library builds for net10.0 with no warning. -->
+    <Nullable>disable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <!-- Warnings fail the build here as in the solution, so the library's source is shown to build for net10.0 without one once nullness checking is off. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- FSharp.HashCollections at commit cab2fc3fc8fb7d84c7ec5fa1a10c403d8fc982de, cloned by hand into vendor/fsharp-hashcollections, which git ignores and the repository does not hold, in its own project's order. HashSet.fs is the set the plan's members are measured with. -->
+    <Compile Include="vendor/fsharp-hashcollections/CompressedArray.fs" />
+    <Compile Include="vendor/fsharp-hashcollections/InternalTypes.fs" />
+    <Compile Include="vendor/fsharp-hashcollections/HamtImpl.fs" />
+    <Compile Include="vendor/fsharp-hashcollections/HashMap.fs" />
+    <Compile Include="vendor/fsharp-hashcollections/HashSet.fs" />
+    <!-- Our one module in front of the library, the only code here that names it. -->
+    <Compile Include="FastMap.fs" />
+    <!-- The store's own sources, compiled in as log-costs does, for its term and quad types, their acceptance, and the plan measured end to end, so a swap in the store's sources is measured here with no other change. -->
+    <Compile Include="../../src/Obrys.Store/AssetStore.fs" Link="Store/AssetStore.fs" />
+    <Compile Include="../../src/Obrys.Store/Terms.fs" Link="Store/Terms.fs" />
+    <Compile Include="../../src/Obrys.Store/EncodeForUri.fs" Link="Store/EncodeForUri.fs" />
+    <Compile Include="../../src/Obrys.Store/Replacement.fs" Link="Store/Replacement.fs" />
+    <Compile Include="../../src/Obrys.Store/Check.fs" Link="Store/Check.fs" />
+    <Compile Include="../../src/Obrys.Store/LogCompression.fs" Link="Store/LogCompression.fs" />
+    <Compile Include="../../src/Obrys.Store/Canonical.fs" Link="Store/Canonical.fs" />
+    <Compile Include="../../src/Obrys.Store/Patch.fs" Link="Store/Patch.fs" />
+    <Compile Include="../../src/Obrys.Store/Commit.fs" Link="Store/Commit.fs" />
+    <Compile Include="../../src/Obrys.Store/Imports.fs" Link="Store/Imports.fs" />
+    <Compile Include="../../src/Obrys.Store/SparqlEngine.fs" Link="Store/SparqlEngine.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" Version="10.1.404" />
+    <PackageReference Include="dotNetRdf.Core" Version="3.5.2" />
+    <PackageReference Include="AngleSharp" Version="1.11.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Obrys.Domain/Obrys.Domain.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Eligibility/Obrys.Eligibility.fsproj" />
+    <ProjectReference Include="../../src/Obrys.Store.Log/Obrys.Store.Log.fsproj" />
+  </ItemGroup>
+</Project>

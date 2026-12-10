@@ -65,3 +65,6 @@ nunit-*.xml
 .vs/
 .idea/
 TestResults/
+
+## Third-party source cloned by hand to build a spike, never committed
+spikes/map-candidates/vendor/
