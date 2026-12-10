@@ -68,9 +68,11 @@ let private run (scenario: Scenario) : string option =
                         | Race quad ->
                             live.Log.RaceNext quad
                             None
+#if OBRYS_FAULT_INJECTION
                         | FailApply ->
                             applySeams.AddOrUpdate(live.Dataset, { FailNext = true })
                             None
+#endif
                         | Reopen ->
                             dispose live.Dataset
                             live <- openLive path
@@ -204,6 +206,8 @@ let orderTests =
               Expect.isOk (change reopened (metadataAt 3L) [ quad "c" "1" ] []) "The reopened dataset refuses a write."
               dispose reopened
 
+#if OBRYS_FAULT_INJECTION
+          // A fault injector's test, compiled into the Debug build alone (STD-2).
           testCase "an apply that fails after its append committed marks the dataset faulted, and a reopen rebuilds it from the log"
           <| fun () ->
               use folder = new TempFolder()
@@ -223,6 +227,7 @@ let orderTests =
               let reopened = openAt path
               Expect.equal (liveQuads reopened) (Set.ofList [ logQuad "a" "1"; logQuad "b" "1" ]) "The reopen does not show the log."
               dispose reopened
+#endif
 
           testCase "writers on several threads are serialised, each given its own position, beside readers"
           <| fun () ->

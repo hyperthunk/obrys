@@ -42,8 +42,10 @@ type Command =
     | Change of Write
     /// Another writer appends an entry adding this quad before the next append, so that append loses the race.
     | Race of LogQuad
-    /// The next apply after a committed append fails.
+#if OBRYS_FAULT_INJECTION
+    /// The next apply after a committed append fails. A fault injector's command, so the Debug build alone generates it (STD-2).
     | FailApply
+#endif
     /// The dataset is disposed and opened again from its log.
     | Reopen
 
@@ -126,7 +128,9 @@ let private logQuadsOf (quads: Quad list) : LogQuad list = quads |> List.map (fu
 let step (model: Model) (command: Command) : Model * Outcome =
     match command with
     | Race quad -> { model with RacePending = Some quad }, Done
+#if OBRYS_FAULT_INJECTION
     | FailApply -> { model with FailPending = true }, Done
+#endif
     | Reopen ->
         { model with
             Live = model.Logged
@@ -186,7 +190,9 @@ let scenarioGen: Gen<Scenario> =
                       return Change { Twist = twist; RemoveShare = share; Fresh = fresh; Millis = int64 millis }
                   }
                   2, Gen.constant (Race(Log.unique (1000 + index)))
+#if OBRYS_FAULT_INJECTION
                   1, Gen.constant FailApply
+#endif
                   3, Gen.constant Reopen ]
 
         let! commands = [ 0 .. length - 1 ] |> List.map command |> Gen.sequenceToList

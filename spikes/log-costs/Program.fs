@@ -900,12 +900,12 @@ let checkParts (staged: string) (graph: VDS.RDF.IGraph) (recorded: string) : (st
       "allInParallelMs", f1 inParallel
       "parallelWorkers", string Environment.ProcessorCount ]
 
-/// An adoption of `count` new triples into a graph of their own, in batches, then its publish, timed, with the publish's hold of the write lock read through the store's seam. Then the check's parts over an equal graph built apart.
+/// An adoption of `count` new triples into a graph of their own, in batches, then its publish, timed. Then the check's parts over an equal graph built apart. The publish's hold of the write lock is no longer read, since the stopwatch the store held for it was removed (STD-1, the README's Publish).
 let publishRun (folder: string) (count: int) (batch: int) : unit =
     let path = Path.Combine(folder, sprintf "publish-%d.db" count)
     let entries = fill path 10_000 (quadOf Shared) 500
     let dataset = openAt path
-    let seam = { DropNext = false; KeptReference = None; LastHold = TimeSpan.Zero; CheckedIris = None }
+    let seam = { KeptReference = None; CheckedIris = None }
     importSeams.Add(dataset, seam)
     let graph = ns + "graph/adopted"
     let tripleAt (n: int) = { (quadOf Shared n).Triple with Subject = Iri(sprintf "%sadopted/%d" ns (n / 10)) }
@@ -927,7 +927,6 @@ let publishRun (folder: string) (count: int) (batch: int) : unit =
     let _, publishing = timed (fun () -> publish dataset (metadataAt 2_000_000L) import |> ok "the publish")
     check (seam.KeptReference = Some true) "the store holds the graph built apart"
     check (countQuads dataset = int64 (10_000 + count)) "readers see the adopted graph whole"
-    let hold = seam.LastHold.TotalMilliseconds
     (dataset :> IDisposable).Dispose()
     collect ()
 
@@ -949,8 +948,7 @@ let publishRun (folder: string) (count: int) (batch: int) : unit =
            "batches", string times.Length
            "adoptSeconds", f3 (adopting / 1000.0)
            "batchMedianMs", f1 (percentile 0.5 times)
-           "publishMs", f1 publishing
-           "writeLockHoldMs", f3 hold ]
+           "publishMs", f1 publishing ]
          @ parts)
 
 /// An import of `count` triples of a shape into a graph of its own, by adoption or by stage, in batches, over a dataset of 10,000 quads, then its publish. Gives the heap the import added once its batches are applied and before its publish, and after its publish, each less the heap before it, and the time of the batches (TD-20).
@@ -1228,7 +1226,7 @@ let allPublish (sizes: int list) (runs: int) (batch: int) (share: float) : unit 
             summary
                 (sprintf "publish %d" size)
                 found
-                [ "adoptSeconds"; "batchMedianMs"; "publishMs"; "writeLockHoldMs"; "enumerateMs"; "convertMs"; "acceptMs"; "lineMs"; "shaMs"; "sumMs"; "partsMs"; "addToDigestMs"; "sumInWordsMs"; "acceptCachedMs"; "allInParallelMs" ]
+                [ "adoptSeconds"; "batchMedianMs"; "publishMs"; "enumerateMs"; "convertMs"; "acceptMs"; "lineMs"; "shaMs"; "sumMs"; "partsMs"; "addToDigestMs"; "sumInWordsMs"; "acceptCachedMs"; "allInParallelMs" ]
 
 [<EntryPoint>]
 let main (argv: string array) : int =

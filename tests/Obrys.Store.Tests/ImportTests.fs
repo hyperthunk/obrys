@@ -298,7 +298,7 @@ let exampleTests =
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
+                  let seam = { KeptReference = None; CheckedIris = None }
                   importSeams.AddOrUpdate(dataset, seam)
                   let import, _ = adopt dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 3L) None, plenty)) (some "a" 2) |> ok "the first batch"
                   change dataset (metadataAt 1L) (triplesOf graphL (some "edit" 1)) [] |> ok "an edit between batches" |> ignore
@@ -452,14 +452,16 @@ let exampleTests =
                   Expect.equal (publish dataset (metadataAt 4L) import) (Error(ImportRefused(NotOpen graphL))) "A second publish."
                   Expect.equal (stage dataset (metadataAt 4L) (Next import) (some "z" 1) |> Result.map snd) (Error(ImportRefused(NotOpen graphL))) "A batch after the publish.")
 
+#if OBRYS_FAULT_INJECTION
+          // A fault injector's test, compiled into the Debug build alone (STD-2).
           testCase "the publish's check refuses a graph built apart that lost a quad, and readers see nothing of it (answer 59, a seeded fault)"
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
-                  importSeams.AddOrUpdate(dataset, seam)
+                  let fault = { DropNext = false }
+                  importFaults.AddOrUpdate(dataset, fault)
                   let import, _ = adopt dataset (metadataAt 0L) (Begin(ImportSettings.Default, request graphM (Some 3L) None, plenty)) (some "a" 2) |> ok "the first batch"
-                  seam.DropNext <- true
+                  fault.DropNext <- true
                   adopt dataset (metadataAt 1L) (Next import) (some "b" 1) |> ok "a batch that loses its quad" |> ignore
                   let before = position dataset |> ok "position"
 
@@ -472,12 +474,13 @@ let exampleTests =
                   let held = heldQuads dataset |> ok "held" |> Set.ofList
                   let replayed = rebuild live.Value.Log |> ok "replay" |> rebuiltQuads |> ok "replayed" |> Set.ofList
                   Expect.notEqual held replayed "The seeded fault left the dataset equal to a replay, so the law would not catch it.")
+#endif
 
           testCase "the publish's check accepts each distinct IRI of the staged graph once, with a table that lives for that check alone (answer 59)"
           <| fun () ->
               withDataset (fun _ live ->
                   let dataset = live.Value.Dataset
-                  let seam = { DropNext = false; KeptReference = None; LastHold = System.TimeSpan.Zero; CheckedIris = None }
+                  let seam = { KeptReference = None; CheckedIris = None }
                   importSeams.AddOrUpdate(dataset, seam)
 
                   // The distinct IRIs of a staged graph's quads, its own name among them.

@@ -690,7 +690,21 @@ let private lines (names: Set<string>) : string = names |> Set.toList |> List.ma
 /// A method the compiler made for a closure or a continuation and named by its line, which moves with every edit. What it names is named by the function it was made for.
 let private numbered (name: string) : bool = System.Text.RegularExpressions.Regex.IsMatch(name, @"(@\d+|\$cont)")
 
-let private compilerMade (found: Type) : bool = found.Name.Contains "@" || found.Name.StartsWith "<"
+/// A type the compiler made, for a closure or a state machine, by its marker or by a name no source can write. No caller names one, so it is no part of a surface. A Debug build keeps closures a Release build inlines away.
+let private compilerMade (found: Type) : bool =
+    found.IsDefined(typeof<System.Runtime.CompilerServices.CompilerGeneratedAttribute>, false) || found.Name.Contains "@" || found.Name.StartsWith "<"
+
+/// The names the store's fault injectors are declared under (STD-2).
+let private injectorNames: string list = [ "ApplySeam"; "applySeams"; "FailNext"; "ImportFault"; "importFaults"; "DropNext" ]
+
+/// Every type and member of the assembly whose name holds a fault injector's, a record field's backing field among them.
+let private injectors: Set<string> =
+    let named (name: string) = injectorNames |> List.exists (fun injector -> name.Contains(injector, StringComparison.Ordinal))
+    let flags = BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Instance ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly
+
+    allTypes
+    |> List.collect (fun t -> (if named t.Name then [ typeName t ] else []) @ (t.GetMembers flags |> Array.filter (fun member' -> named member'.Name) |> Array.map describe |> List.ofArray))
+    |> Set.ofList
 
 [<Tests>]
 let tests =
@@ -700,7 +714,7 @@ let tests =
           <| fun () ->
               let found =
                   allTypes
-                  |> List.filter (fun t -> not (within owner t) && not (inParseLevel t))
+                  |> List.filter (fun t -> not (within owner t) && not (inParseLevel t) && not (compilerMade t))
                   |> List.collect (fun t -> reachable t)
                   |> List.filter (fun member' ->
                       let named = signature member'
@@ -708,7 +722,7 @@ let tests =
                   |> List.map describe
                   |> List.distinct
 
-              Expect.isEmpty found "These members let a caller reach what the store protects."
+              Expect.isEmpty found (sprintf "These members let a caller reach what the store protects.\n%s" (lines (Set.ofList found)))
 
           testCase "a parse-level module names no store, graph, dataset, lock or reader"
           <| fun () ->
@@ -771,4 +785,16 @@ let tests =
 
               let visible = members |> List.filter (fun member' -> match member' with :? MethodBase as method -> method.IsPublic | :? PropertyInfo as property -> (property.GetGetMethod() |> isNull |> not) | :? FieldInfo as field -> field.IsPublic | _ -> false) |> List.map describe
               Expect.equal (List.sort visible) [ "Obrys.Store.SparqlEngine+Dataset.Create"; "Obrys.Store.SparqlEngine+Dataset.ToString" ] "Only Create and ToString are public."
-              Expect.equal (typeof<SparqlEngine.Dataset>.GetInterfaces() |> Array.map typeName |> Array.sort |> List.ofArray) [ "System.IDisposable" ] "The dataset is disposable and implements no other interface (OB-KDR-008, answer 12)." ]
+              Expect.equal (typeof<SparqlEngine.Dataset>.GetInterfaces() |> Array.map typeName |> Array.sort |> List.ofArray) [ "System.IDisposable" ] "The dataset is disposable and implements no other interface (OB-KDR-008, answer 12)."
+
+#if OBRYS_FAULT_INJECTION
+          // The Debug build's half of STD-2's check. It shows the search below finds each injector where one is compiled, so the Release half's empty answer means none is there.
+          testCase "the Debug build holds the store's fault injectors, each found by the search the Release build's test makes (STD-2)"
+          <| fun () ->
+              for name in [ "FailNext"; "DropNext"; "ApplySeam"; "ImportFault"; "applySeams"; "importFaults" ] do
+                  Expect.isTrue (injectors |> Set.exists (fun found -> found.EndsWith(name, StringComparison.Ordinal))) (sprintf "The search did not find %s in the Debug build.\n%s" name (lines injectors))
+#else
+          testCase "the Release build holds no fault injector, no type or member that fails an apply or drops a quad on request (STD-2)"
+          <| fun () -> Expect.isEmpty injectors (sprintf "The Release build holds a fault injector.\n%s" (lines injectors))
+#endif
+          ]

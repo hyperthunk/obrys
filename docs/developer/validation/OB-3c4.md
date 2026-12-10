@@ -61,7 +61,7 @@ Each was applied to the source alone, the import tests run, and the source resto
 
 ## Measurements
 
-One run, with a test seam that reads a stopwatch inside the write lock, removed after. An adoption in batches of 20,000 triples, the size the log's cap on a patch's text allows.
+One run, with a test seam that reads a stopwatch inside the write lock. The stopwatch was not removed after the run, as this pack first said. It stayed in the committed code, added in commit `2bfd29f`, until OB-KDR-008's answer 70 removed it (T10 of the review of 2026-12-08, the t10-seams pack). An adoption in batches of 20,000 triples, the size the log's cap on a patch's text allows.
 
 | Triples | Publish's hold of the write lock | Publish in all |
 |---|---|---|

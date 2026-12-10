@@ -538,7 +538,7 @@ exception private SchemeReached of Obrys.Eligibility.Term
 /// Raised by the reader over a plan's copy when the plan asks for something the copy does not hold. The plan is then built again under the read lock, so its result is the one it would have been, and a test counts it.
 exception private NotCopied of string
 
-/// A test's view into `eligibilityPlan` on one dataset, registered in `planSeams` by a test and by no other code. A plan on a dataset with no seam pays one lookup of the table and nothing else.
+/// A test's view into `eligibilityPlan` on one dataset, registered in `planSeams` by a test and by no other code. A plan on a dataset with no seam pays one lookup of the table and nothing else. It counts and pauses and never changes a result (STD-1).
 type internal PlanSeam =
     { /// Set by a plan once its copy is taken and the read lock released.
       Copied: System.Threading.ManualResetEventSlim
@@ -871,11 +871,13 @@ type OpenFailure =
     /// An entry fails a check, at this sequence, for this reason. Nothing is opened (answer 55).
     | Damaged of sequence: int64 * reason: string
 
-/// A test's view into `change`, registered by a test and by no other code, so an apply that fails after a commit can be shown (the sketch's section 4).
+#if OBRYS_FAULT_INJECTION
+/// A fault injector, registered by a test and by no other code, so an apply that fails after a commit can be shown (the sketch's section 4). Compiled into the Debug build alone (STD-2).
 type internal ApplySeam = { mutable FailNext: bool }
 
-/// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
+/// The injectors tests register, by dataset. Weak, so an injector goes with its dataset.
 let internal applySeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ApplySeam>()
+#endif
 
 /// The engine's node of a log's term. Every term of a log has passed the acceptance checks, so each makes a node and each IRI is held as written.
 let private logNode (term: Term) : INode =
@@ -1118,19 +1120,23 @@ type private Placement = { Apart: string option; Adopting: string option; Nodes:
 
 let private inStore: Placement = { Apart = None; Adopting = None; Nodes = ForEntry }
 
-/// A test's view into imports on one dataset, registered by a test and by no other code (answer 59 and 60).
+/// A test's view into imports on one dataset, registered by a test and by no other code (answer 59 and 60). It records and never changes a result (STD-1).
 type internal ImportSeam =
-    { /// The next batch applied to a graph built apart drops its first quad, a fault the publish's check must catch.
-      mutable DropNext: bool
-      /// Set by an adoption's publish to whether the store holds, under the staged name, the very graph object built apart.
+    { /// Set by an adoption's publish to whether the store holds, under the staged name, the very graph object built apart.
       mutable KeptReference: bool option
-      /// The time the last entry held the write lock, measured only where a seam is registered and never compared with anything.
-      mutable LastHold: TimeSpan
       /// The IRIs the last publish's check remembered while it ran, so a test can see the table lived for that check alone.
       mutable CheckedIris: int option }
 
 /// The seams tests register, by dataset. Weak, so a seam goes with its dataset.
 let internal importSeams = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ImportSeam>()
+
+#if OBRYS_FAULT_INJECTION
+/// A fault injector for imports, registered by a test and by no other code. The next batch applied to a graph built apart drops its first quad, a fault the publish's check must catch (answer 59). Compiled into the Debug build alone (STD-2).
+type internal ImportFault = { mutable DropNext: bool }
+
+/// The injectors tests register, by dataset. Weak, so an injector goes with its dataset.
+let internal importFaults = System.Runtime.CompilerServices.ConditionalWeakTable<Dataset, ImportFault>()
+#endif
 
 let private seamOf (dataset: Dataset) : ImportSeam option =
     match importSeams.TryGetValue dataset with
@@ -1145,9 +1151,8 @@ let private holdsAny (dataset: Dataset) (backing: Backing) (quad: Canonical.LogQ
         | _ -> false)
 
 /// Applies an entry after its append committed. Quads of a graph built apart go to it first, with no lock of the dataset, since no reader reads it and only a writer holding the mutex touches it. Then under the write lock a graph being adopted is added to the store by reference, the rest of the patch is applied, the control graph is read again and the position readers see moves.
-let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch) (placement: Placement) (position: Position) (failNext: bool) : Result<unit, string> =
+let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch) (placement: Placement) (position: Position) : Result<unit, string> =
     let apart (quad: Canonical.LogQuad) = placement.Apart = Some quad.Graph.Text
-    let seam = seamOf dataset
 
     // The writer mutex is held, so the import's table is touched by this thread alone.
     let table =
@@ -1163,8 +1168,13 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
         | EndsImport _ -> tableFor backing.Sharing
 
     try
-        if failNext then
+#if OBRYS_FAULT_INJECTION
+        match applySeams.TryGetValue dataset with
+        | true, seam when seam.FailNext ->
+            seam.FailNext <- false
             invalidOp "a fault seeded by a test"
+        | _ -> ()
+#endif
 
         match placement.Apart with
         | Some name ->
@@ -1182,21 +1192,20 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
 
             let added = patch.Added |> List.filter apart
 
+#if OBRYS_FAULT_INJECTION
             let added =
-                match seam with
-                | Some found when found.DropNext && not (List.isEmpty added) ->
-                    found.DropNext <- false
+                match importFaults.TryGetValue dataset with
+                | true, fault when fault.DropNext && not (List.isEmpty added) ->
+                    fault.DropNext <- false
                     List.tail added
                 | _ -> added
+#endif
 
             for quad in added do
                 graph.Assert(tripleOf table.Node quad) |> ignore
         | None -> ()
 
         write dataset (fun () ->
-            // A measurement for a test alone, never compared with anything, taken only where a test registered a seam.
-            let started = if seam.IsSome then Diagnostics.Stopwatch.GetTimestamp() else 0L
-
             match placement.Adopting with
             | Some name ->
                 match backing.Apart.TryGetValue name with
@@ -1205,7 +1214,7 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
                     if not (dataset.Store.Add(graph, false)) then
                         invalidOp (sprintf "the store already holds a graph named %s" name)
 
-                    seam |> Option.iter (fun found -> found.KeptReference <- Some(Object.ReferenceEquals(dataset.Store[UriNode(Uri name) :> IRefNode], graph)))
+                    seamOf dataset |> Option.iter (fun found -> found.KeptReference <- Some(Object.ReferenceEquals(dataset.Store[UriNode(Uri name) :> IRefNode], graph)))
                     backing.Apart.Remove name |> ignore
                 | _ -> ()
             | None -> ()
@@ -1222,8 +1231,7 @@ let private applyEntry (dataset: Dataset) (backing: Backing) (patch: Patch.Patch
             | ForEntry
             | ForImport _ -> ()
 
-            backing.Head <- Some position
-            seam |> Option.iter (fun found -> found.LastHold <- Diagnostics.Stopwatch.GetElapsedTime started))
+            backing.Head <- Some position)
         |> function
             | Some() -> Ok()
             | None -> Error(sprintf "the dataset was disposed between the append at %d and its apply" position.Sequence.Value)
@@ -1276,14 +1284,7 @@ let private commit (dataset: Dataset) (kind: string) (metadata: CommitMetadata) 
                                 | Error(Fault reason) -> Error(LogFault reason)
                                 | Error failure -> Error(LogRefused failure)
                                 | Ok position ->
-                                    let failNext =
-                                        match applySeams.TryGetValue dataset with
-                                        | true, seam when seam.FailNext ->
-                                            seam.FailNext <- false
-                                            true
-                                        | _ -> false
-
-                                    match applyEntry dataset backing patch placement position failNext with
+                                    match applyEntry dataset backing patch placement position with
                                     | Ok() ->
                                         backing.Stamp <- Some stamp
                                         Ok(position, value)
