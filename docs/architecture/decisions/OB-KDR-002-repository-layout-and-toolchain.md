@@ -77,3 +77,14 @@ Asked for by the maintainer, 2026-12-07, and decided as answer 42 of OB-KDR-008.
 Accepted by the maintainer, 2026-12-10. `global.json` names one SDK version and sets `rollForward` to `disable`, so a build uses that SDK or stops. Until now it allowed the latest patch. An SDK brings versions of packages a web project references implicitly, and the lock files record them, so a new patch of the SDK made a locked restore fail on a commit that changed nothing. That happened on 2026-12-10, when SDK 10.0.405 asked for `Microsoft.AspNetCore.App.Internal.Assets` 10.0.16 against a lock file holding 10.0.15.
 
 An SDK patch now arrives in one commit that moves `global.json` and `mise.toml` together and regenerates the lock files with `dotnet restore --force-evaluate`. The cost is that a security patch of the SDK waits for that commit, so we move the pin when a patch is released. The pin moved to 10.0.405 with this addendum.
+
+## Addendum, 2026-12-10: which framework versions Obrys supports
+
+Accepted by the maintainer, 2026-12-10. Three versions are told apart. The SDK builds Obrys and is ours alone, pinned exactly (the addendum above). The target framework is what the code compiles against. The runtime patch is what a deployment runs.
+
+1. **Obrys supports what CI builds and tests, and nothing else.** A version no job runs is not supported, whatever might work.
+2. **Obrys targets one long-term support release of .NET at a time**, today `net10.0`. It moves to the next long-term support release when that arrives, with a short period in which CI tests both, and does not target the releases between. The lower bound is therefore the long-term support release we target while its vendor supports it, and the upper bound is the same release until the next is tested.
+3. **Obrys is framework-dependent, and a deployment supplies the runtime.** We do not ship the runtime, in a container or self-contained. Whoever ships a runtime answers for its supply chain to those who run it, and that is an assurance we cannot give.
+4. **The lowest runtime patch supported is the one the lock files hold**, 10.0.16 on the day of this addendum. A deployment may run any later patch of the same major version, which the runtime's default roll forward takes, and should, since patches carry security fixes. The deployment documentation states the floor when it is written.
+
+A second target beside the first doubles each build and each lock file, and gives a deployer of an application nothing. This is reopened if a project of Obrys is published as a package others compile against, for that project alone.
