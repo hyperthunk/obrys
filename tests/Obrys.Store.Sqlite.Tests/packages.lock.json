@@ -16,9 +16,9 @@
       },
       "Expecto": {
         "type": "Direct",
-        "requested": "[11.1.1, )",
-        "resolved": "11.1.1",
-        "contentHash": "Ux2YKGB0lpZDIQ1Y3FQzP+SihsuTiYazfs+3EMMtOGENieqXO+EQ3KYNDfDHOKX/A0c0d8dISi4Hu2s2QrSPNg==",
+        "requested": "[11.1.2, )",
+        "resolved": "11.1.2",
+        "contentHash": "XGgo3RI82Pz68sbGmKMTfnr9KvV6sOj9N297/KdW7o/URwIlSyP1abqRpjeu2cMInC8ik1pf+s6u+Nh+nAcF/A==",
         "dependencies": {
           "FSharp.Core": "7.0.200",
           "Mono.Cecil": "[0.11.6, 1.0.0)"
@@ -26,11 +26,11 @@
       },
       "Expecto.FsCheck": {
         "type": "Direct",
-        "requested": "[11.1.1, )",
-        "resolved": "11.1.1",
-        "contentHash": "JtbKI2A3MS8ZgwLcp3B99VsTGeeOl2bypJekT2gz7AktsxzDZgG/vakuBWS6ku6qShl0Blzy8nGHDGvO2L7R7g==",
+        "requested": "[11.1.2, )",
+        "resolved": "11.1.2",
+        "contentHash": "r1Wo//8Nb376xXUIqvdVksmVOjYCrBWFx3DLr5Hp/xbhywW4PcEJtDnpfCAZmlGnPkTByAm7yFbXNWIEYpdK2Q==",
         "dependencies": {
-          "Expecto": "11.1.1",
+          "Expecto": "11.1.2",
           "FSharp.Core": "7.0.200",
           "FsCheck": "3.0.0"
         }
